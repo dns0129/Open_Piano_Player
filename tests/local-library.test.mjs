@@ -230,3 +230,25 @@ test("an explicitly authorized full review exposes an approved score while retai
   await f.save();
   assert.equal((await store.source(f.id)).score.source.reviewRequired, true);
 });
+
+test("a large unfinished first region cannot hide a subsequent completed job", async (t) => {
+  const f = await fixture(t),
+    store = createLocalLibrary(f);
+  const scan = () => store.list({ alreadyStored: async () => false });
+  f.job.regions[0].status = "needs-review";
+  f.job.extra = "x".repeat(16000);
+  await f.save();
+  assert.equal((await scan()).scores.length, 0);
+  f.job.status = "complete";
+  f.job.regions[0].status = "confirmed";
+  await f.save();
+  assert.equal((await scan()).scores.length, 1);
+  assert.equal(
+    (
+      await store.list({
+        alreadyStored: async (id) => id === "full-score-" + f.id,
+      })
+    ).scores.length,
+    0,
+  );
+});

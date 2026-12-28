@@ -78,14 +78,31 @@
     border-bottom: 1px solid var(--border);
     background: var(--surface-1);
   }
-  .practice-current {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
+  .practice-layout-bar .notation-switch {
+    margin-right: auto;
+    border-color: var(--border);
+    border-radius: 9px;
+    background: var(--surface-2);
+    padding: 3px;
+  }
+  .practice-layout-bar .notation-switch button {
+    min-height: 32px;
+    padding: 0 16px;
     white-space: nowrap;
-    text-overflow: ellipsis;
-    font: 600 15px/1.4 var(--font-ui);
-    color: var(--text-1);
+    font: 500 13px var(--font-ui);
+    color: var(--text-2);
+    border-radius: 6px;
+  }
+  .notation-switch button:hover {
+    background: var(--surface-4);
+  }
+  .practice-layout-bar .notation-switch button[aria-pressed="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
+    box-shadow: 0 1px 3px #234f3e22;
+  }
+  .notation-switch select {
+    display: none;
   }
   .layout-buttons {
     display: flex;
@@ -301,18 +318,6 @@
   .practice-sidebar .loop-controls small {
     display: inline;
     font-size: 11px;
-  }
-  .practice-sidebar .notation-switch {
-    flex-wrap: wrap;
-    margin: 0 0 10px;
-    gap: 3px;
-  }
-  .practice-sidebar .notation-switch button {
-    flex: 1;
-    padding: 9px 5px;
-    min-height: 38px;
-    font-size: 11px;
-    white-space: nowrap;
   }
   .practice-sidebar .transpose-control {
     margin-top: 10px;
@@ -775,9 +780,7 @@
       max(16px, env(safe-area-inset-left, 0px));
     gap: 5px;
   }
-  .practice-current {
-    font-size: 13px;
-  }
+
   .layout-buttons {
     gap: 0;
   }
@@ -1304,13 +1307,6 @@
     height: 36px;
     padding: 4px 6px;
   }
-  .has-practice .notation-switch {
-    margin-bottom: 4px;
-  }
-  .has-practice .notation-switch button {
-    min-height: 36px;
-    padding: 7px 3px;
-  }
   .has-practice .transpose-control {
     margin-top: 4px;
     gap: 4px;
@@ -1484,5 +1480,125 @@
   }
   .has-practice .header-actions:not(:has(a)) {
     flex-wrap: nowrap;
+  }
+}
+
+/* Give the music one continuous paper surface, including the title. */
+.practice-score-heading {
+  margin: 0 16px 18px;
+  display: grid;
+  grid-template-columns: 1fr minmax(0, 2.6fr) 1fr;
+  gap: 12px;
+  align-items: baseline;
+  padding: 22px 0 16px;
+  border-bottom: 1px solid var(--border);
+  font: 500 13px/1.5 var(--font-ui);
+  color: var(--text-2);
+}
+.practice-current {
+  text-align: center;
+  color: var(--pine);
+  font: 600 clamp(22px, 2vw, 30px)/1.35 var(--font-display);
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.score-credit {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.score-meter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  font-variant-numeric: tabular-nums;
+}
+.score-meter span {
+  white-space: nowrap;
+}
+@media screen and (min-width: 701px) {
+  .has-practice .score-stage {
+    padding: 14px clamp(12px, 1.5vw, 28px) 0;
+    background: var(--surface-2);
+  }
+  .has-practice .notation-area {
+    padding: 0 clamp(10px, 1.5vw, 28px) 32px;
+    border: 1px solid var(--border);
+    border-bottom: 0;
+    border-radius: 8px 8px 0 0;
+    box-shadow: 0 2px 10px #234f3e08;
+    background: var(--paper);
+  }
+}
+@media screen and (max-width: 980px) {
+  .practice-layout-bar .layout-buttons button span {
+    display: none;
+  }
+  .practice-layout-bar .notation-switch button {
+    padding-inline: 10px;
+  }
+}
+@media screen and (max-width: 640px) {
+  .practice-layout-bar .notation-switch button {
+    display: none;
+  }
+  .practice-layout-bar .notation-switch {
+    padding: 0;
+    background: var(--surface-0);
+  }
+  .notation-switch select {
+    display: block;
+    min-height: 38px;
+    width: 100%;
+    border: 0;
+    padding: 0 6px;
+    background: transparent;
+    color: var(--accent);
+    font: 600 14px var(--font-ui);
+  }
+  .practice-score-heading {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 6px;
+    padding: 12px 0 8px;
+    margin-bottom: 10px;
+    font-size: 12px;
+  }
+  .practice-current {
+    grid-area: 1 / 1 / 2 / -1;
+    font-size: 21px;
+  }
+}
+@media screen and (max-height: 550px) {
+  .practice-score-heading {
+    display: flex;
+    justify-content: space-between;
+    padding: 5px 0;
+    margin-bottom: 4px;
+  }
+  .practice-current {
+    font-size: 16px;
+  }
+  .has-practice .score-stage {
+    padding: 0;
+  }
+}
+@media screen {
+  .notation-area .notation-root[aria-busy] .notation-system:empty::after {
+    content: "";
+    position: absolute;
+    inset: 18% 16px;
+    background:
+      repeating-linear-gradient(
+          to bottom,
+          var(--border) 0 1px,
+          transparent 1px 10px
+        )
+        0 0 / 100% 41px no-repeat,
+      repeating-linear-gradient(
+          to bottom,
+          var(--border) 0 1px,
+          transparent 1px 10px
+        )
+        0 100% / 100% 41px no-repeat;
   }
 }

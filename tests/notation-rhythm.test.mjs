@@ -207,3 +207,30 @@ test("an isolated tuplet uses its actual ratio instead of rejecting the whole sy
   assert.deepEqual(notationTupletGroups([{ beat: 0, duration: 1 / 3 }]), [[0]]);
   assert.throws(() => notationDuration(0), /正数/);
 });
+
+test("indexed notation retains both hands, cross-bar sustains, rounded attacks, rests and changing meters", async () => {
+  const { createSegmentReader } = await import("../lib/notation-segments.mjs");
+  const score = {
+    ...tripletScore,
+    durationBeats: 8,
+    measureMap: [
+      { beat: 0, duration: 2 },
+      { beat: 2, duration: 3 },
+      { beat: 5, duration: 3 },
+    ],
+    notes: [
+      ...tripletScore.notes,
+      { id: "held", hand: "right", beat: 0, duration: 6, midi: 60 },
+      { id: "short", hand: "left", beat: 4.97, duration: 0.02, midi: 43 },
+      { id: "cross", hand: "left", staff: 1, beat: 5, duration: 1, midi: 64 },
+    ],
+    rests: [{ beat: 2, staff: 2, duration: 0.5, rhythm: { type: "eighth" } }],
+  };
+  const indexed = createSegmentReader(score);
+  for (const hand of ["right", "left"])
+    for (let i = 0; i < 3; i++) {
+      const result = indexed(i, hand);
+      assert.deepEqual(result, notationMeasureSegments(score, i, hand));
+      assert.equal(indexed(i, hand), result);
+    }
+});

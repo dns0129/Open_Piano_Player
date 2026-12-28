@@ -30,7 +30,22 @@ export function restoreBatches(records, limit = 24_000_000) {
 export function createDiskLibrary(api, { restoreBatchChars } = {}) {
   return {
     list: () =>
-      api.json("/api/library", undefined, undefined, { timeoutMs: 30_000 }),
+      api.json("/api/library", undefined, undefined, {
+        timeoutMs: 30_000,
+        headers: { "X-Qinban-View": "catalogue" },
+      }),
+    async openPractice(id) {
+      const result = await api.json(
+        "/api/library/practice/" + encodeURIComponent(id),
+        undefined,
+        undefined,
+        { timeoutMs: 30_000 },
+      );
+      return {
+        ...result,
+        readRecord: async () => (result.hasSource ? this.get(id) : null),
+      };
+    },
     get: (id) => api.json("/api/library/records/" + encodeURIComponent(id)),
     save: (record, options) => api.json("/api/library", { record, ...options }),
     remove: (id) =>
@@ -314,6 +329,9 @@ export function createUnifiedLibrary({
       const generation = cacheGeneration;
       const opened = await adapter.openPractice(id);
       checkGeneration(generation);
+      const known = cache.find((r) => r.id === id);
+      if (opened.revision && known && opened.revision !== known.revision)
+        throw new Error("乐谱已在其他窗口修改，请重新打开曲库。");
       return {
         score: opened.score,
         warnings: opened.warnings,
@@ -321,6 +339,7 @@ export function createUnifiedLibrary({
           const record = await opened.readRecord();
           checkGeneration(generation);
           return record &&
+            (!opened.revision || record.revision === opened.revision) &&
             current() &&
             sourceMatchesScore(opened.score, {
               reference: record.sourceReference,

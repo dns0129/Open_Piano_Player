@@ -78,6 +78,28 @@ test("unified HTTP library is shared across browser sessions, preserves Unicode 
   assert.equal(list.records[0].score.title, score.title);
   assert.deepEqual(list.warnings, ["旧记录未能读取。"]);
   assert.equal("assets" in list.records[0], false);
+  const catalogue = async () =>
+    (
+      await fetch(base + "/api/library", {
+        headers: { cookie: b.cookie, "X-Qinban-View": "catalogue" },
+      })
+    ).json();
+  const card = (await catalogue()).records[0];
+  assert.equal(card.score, undefined);
+  assert.equal(card.document.notes, undefined);
+  assert.equal(card.document.lineage.originalId, score.id);
+  assert.equal(card.summary.title, score.title);
+  assert.equal(card.summary.preview.length, 1);
+  const practice =
+    base + "/api/library/practice/" + encodeURIComponent(score.id);
+  assert.equal((await fetch(practice)).status, 403);
+  const opened = await (
+    await fetch(practice, { headers: { cookie: b.cookie } })
+  ).json();
+  assert.equal(opened.score.notes[0].id, "a");
+  assert.equal(opened.revision, card.revision);
+  assert.equal(opened.history, undefined);
+  assert.equal(opened.hasSource, false);
   const route = "/api/library/records/" + encodeURIComponent(score.id),
     read = await (
       await fetch(base + route, { headers: { cookie: b.cookie } })
@@ -88,7 +110,22 @@ test("unified HTTP library is shared across browser sessions, preserves Unicode 
       .status,
     409,
   );
+  assert.equal(
+    (
+      await post("/api/library", {
+        record: { score: { ...score, title: "改名" } },
+        expectedRevision: 1,
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await catalogue()).records[0].summary.title, "改名");
   assert.equal((await post(route + "/delete", {})).status, 200);
+  assert.equal((await catalogue()).records.length, 0);
+  assert.equal(
+    (await fetch(practice, { headers: { cookie: b.cookie } })).status,
+    404,
+  );
   assert.equal(
     (await fetch(base + route, { headers: { cookie: b.cookie } })).status,
     404,

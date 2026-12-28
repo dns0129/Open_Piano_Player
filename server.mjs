@@ -292,7 +292,12 @@ export function createAppServer({
     });
 
   routes
-    .add("GET", "/api/library", async ({ res }) => {
+    .add("GET", "/api/library", async ({ req, res }) => {
+      if (
+        req.headers["x-qinban-view"] === "catalogue" &&
+        scoreLibrary.catalogue
+      )
+        return json(res, 200, await scoreLibrary.catalogue());
       const { records, warnings = [] } = await scoreLibrary.list();
       json(res, 200, {
         records: records.map(
@@ -326,6 +331,12 @@ export function createAppServer({
     }
   };
   routes
+    .add(
+      "GET",
+      /^\/api\/library\/practice\/([^/]+)$/,
+      async ({ res, params }) =>
+        json(res, 200, await scoreLibrary.practice(libraryRecordId(params[0]))),
+    )
     .add("GET", /^\/api\/library\/records\/([^/]+)$/, async ({ res, params }) =>
       json(res, 200, await scoreLibrary.get(libraryRecordId(params[0]))),
     )
@@ -777,6 +788,7 @@ export function createAppServer({
           pathname: url.pathname,
           distDir,
           types: contentTypes,
+          compressAssets: true,
           errors,
           cacheControl: "no-cache",
         });

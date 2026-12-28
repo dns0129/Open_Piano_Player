@@ -212,3 +212,101 @@ test("a delayed first hosted sign-in preserves the user's navigation", async (t)
   await startup;
   assert.ok(doc.querySelector(".view-search"));
 });
+
+test("local catalogue loads one saved score and switches notation without replacing transport", async (t) => {
+  const { starterScore } = await import("../lib/starter-score.mjs");
+  const score = { ...starterScore, id: "saved", title: "双手练习" };
+  const { doc, startup, requests } = await boot(t, {
+    beforeStart: (w) =>
+      w.localStorage.setItem("qinban-active-score", JSON.stringify(score.id)),
+    fetchResponse: (path) =>
+      path === "/api/library"
+        ? Response.json({
+            records: [
+              {
+                id: score.id,
+                revision: 3,
+                summary: { id: score.id, title: score.title },
+              },
+            ],
+          })
+        : path === "/api/library/practice/saved"
+          ? Response.json({ revision: 3, score, hasSource: false })
+          : undefined,
+  });
+  await startup;
+  assert.equal(doc.querySelector(".practice-current").textContent, score.title);
+  assert.equal(requests.includes("/api/library/records/saved"), false);
+  const play = doc.querySelector("#play");
+  doc.querySelector('button[data-mode="numbered"]').click();
+  assert.equal(doc.querySelector("#play"), play);
+  assert.equal(doc.querySelector(".notation-switch select").value, "numbered");
+  assert.equal(
+    doc.querySelectorAll('.notation-note-glow[visibility="visible"]').length,
+    2,
+  );
+  assert.equal(doc.querySelectorAll(".practice-score-heading").length, 1);
+  doc.querySelector('button[data-mode="staff"]').click();
+  assert.ok(doc.querySelector(".notation-root[data-mode=staff]"));
+});
+
+test("a deferred local guitar selection keeps the current view and cannot replace later navigation", async (t) => {
+  const { guitarStarterScore } = await import("../lib/guitar.mjs");
+  const score = {
+    ...guitarStarterScore,
+    id: "saved-guitar",
+    title: "吉他分解和弦练习",
+  };
+  let resolve;
+  const { w, doc, startup } = await boot(t, {
+    beforeStart: (w) =>
+      w.localStorage.setItem(
+        "qinban-active-score-guitar",
+        JSON.stringify(score.id),
+      ),
+    fetchResponse: (path) =>
+      path === "/api/library"
+        ? Response.json({
+            records: [
+              {
+                id: score.id,
+                revision: 1,
+                summary: {
+                  id: score.id,
+                  title: score.title,
+                  instrument: "guitar",
+                },
+              },
+            ],
+          })
+        : path === "/api/library/practice/saved-guitar"
+          ? new Promise((done) => {
+              resolve = () =>
+                done(Response.json({ score, revision: 1, hasSource: false }));
+            })
+          : undefined,
+  });
+  await startup;
+  const guitar = () =>
+    doc.querySelector('button[data-section="guitar"]').click();
+  guitar();
+  await until(() => resolve, "加载上次的吉他谱");
+  doc.querySelector('.main-nav [data-nav="library"]').click();
+  resolve();
+  await new Promise((done) => setImmediate(done));
+  assert.ok(doc.querySelector(".app-shell[data-section=piano] .view-library"));
+  resolve = null;
+  guitar();
+  await until(() => resolve, "重新选择吉他");
+  resolve();
+  await until(
+    () => doc.querySelector(".app-shell[data-section=guitar] .view-library"),
+    "在曲库里切换乐器",
+  );
+  doc.querySelector('.main-nav [data-nav="practice"]').click();
+  assert.equal(doc.querySelector(".practice-current").textContent, score.title);
+  assert.equal(
+    w.localStorage.getItem("qinban-active-score-guitar"),
+    JSON.stringify(score.id),
+  );
+});

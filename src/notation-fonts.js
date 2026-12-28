@@ -29,7 +29,8 @@ export const musicFontsReady =
           display: "swap",
           weight: "bold",
         }),
-      ]).then(() => {
+      ]).then(([music]) => {
+        if (music.status === "rejected") throw music.reason;
         VexFlow.setFonts("Bravura", "Academico");
       })
     : Promise.resolve();

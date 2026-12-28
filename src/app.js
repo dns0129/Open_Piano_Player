@@ -16,7 +16,7 @@ import { STATIC_SITE } from "../lib/asset-url.mjs";
 import { transposeScore } from "../lib/score.mjs";
 import { parseTempoInput } from "../lib/tempo.mjs";
 import {
-  renderNotation,
+  createPracticeRenderer,
   NOTATION_ZOOM_STEPS,
   clampNotationZoom,
 } from "./notation.js";
@@ -151,15 +151,28 @@ function switchSection(section) {
     capabilities.mode === "hosted"
       ? null
       : read(sectionKey("qinban-active-score", section), null);
+  const saved = scoreLibrary.records.find(
+    (record) =>
+      record.id === id &&
+      record.summary &&
+      scoreSection(record.summary) === section,
+  );
+  const previous = lastSectionScores.get(section);
+  if (saved && !saved.score && (!previous || previous.id !== id)) {
+    player.pause();
+    void openLibraryScore(id, view);
+    return;
+  }
   const score =
-    lastSectionScores.get(section) ||
+    previous ||
     scoreLibrary.scores.find(
       (s) => s.id === id && scoreSection(s) === section,
     ) ||
     (section === "guitar" ? guitarStarterScore : starterScore);
-  setScore(score);
-  state.view = view;
-  render();
+  setScore(score, [], undefined, {
+    view,
+    rememberActive: !id || id === score.id,
+  });
   if (view === "search" && !state.cloudLoaded) void syncCloudLibrary();
 }
 const player = new PianoPlayer({
@@ -239,7 +252,7 @@ function originalNotation(score = state.score) {
 let sourceLoadEpoch = 0;
 let pendingPracticeSource;
 let navigationEpoch = 0;
-async function openLibraryScore(id) {
+async function openLibraryScore(id, view = "practice") {
   const epoch = ++navigationEpoch;
   const modalVersion = modalEpoch();
   const scoreVersion = sourceLoadEpoch;
@@ -250,24 +263,32 @@ async function openLibraryScore(id) {
   const record = scoreLibrary.records.find((item) => item.id === id);
   if (!record) return;
   if (record.score) {
-    setScore(record.score);
+    setScore(record.score, [], undefined, { view });
     return;
   }
+  const loading = setTimeout(() => {
+    if (current()) toast("正在打开乐谱…");
+  }, 250);
   try {
     const loaded = await scoreLibrary.loadPractice(id);
-    if (current())
+    if (current()) {
       setScore(loaded.score, loaded.warnings, undefined, {
         readSource: loaded.readSource,
+        view,
       });
+      if (view === "search" && !state.cloudLoaded) void syncCloudLibrary();
+    }
   } catch (error) {
     if (current()) toast(error.message, true);
+  } finally {
+    clearTimeout(loading);
   }
 }
 function setScore(
   score,
   warnings = [],
   sourceRecord,
-  { rememberActive = true, readSource } = {},
+  { rememberActive = true, readSource, view = "practice" } = {},
 ) {
   const epoch = ++sourceLoadEpoch;
   pendingPracticeSource = null;
@@ -282,6 +303,7 @@ function setScore(
   applySection(scoreSection(score));
   state.document = readScoreDocument(score);
   state.score = toPracticeScore(state.document);
+  state.renderPractice = createPracticeRenderer(state.score);
   try {
     if (rememberActive && capabilities.mode !== "hosted")
       localStorage.setItem(
@@ -319,7 +341,7 @@ function setScore(
   player.setScore(state.score);
   player.configure(configuration());
   if (remembered?.beat > 0) player.seek(remembered.beat);
-  state.view = "practice";
+  state.view = view;
   render();
   window.scrollTo({ top: 0, behavior: "instant" });
   if (remembered?.beat > 0 && remembered.announce)
@@ -348,12 +370,11 @@ function setScore(
           player.configure(configuration());
         }
         if (state.view === "practice") {
-          const switcher = $(".notation-switch");
-          if (!$('[data-mode="source"]', switcher)) {
-            switcher.insertAdjacentHTML(
-              "afterbegin",
-              '<button data-mode="source">原图参考</button>',
-            );
+          if (
+            originalNotation() &&
+            !$('.notation-switch [data-mode="source"]')
+          ) {
+            $(".notation-switch").innerHTML = notationChoices();
             bindNotationModes();
           }
           const start = $("#loop-start"),
@@ -362,8 +383,6 @@ function setScore(
           start.value = measureIndexAtBeat(state.loopStart) + 1;
           end.value =
             measureIndexAtBeat(Math.max(0, state.loopEnd - 0.00001)) + 1;
-          state.renderer?.destroy();
-          drawNotation();
           updateFrame(state.beat);
         }
       })
@@ -414,7 +433,6 @@ ${state.view === "practice" ? '<div class="practice-mobile-nav-panel practice-fo
     disposePracticeLayout = mountPracticeLayout($(".app-shell"));
     drawNotation();
     updateFrame(state.beat, []);
-    updatePlayback(player.state);
     refreshInstrumentUI();
   } else if (state.view === "library") bindLibrary();
   else if (state.view === "audio") bindAudio();
@@ -426,7 +444,7 @@ function practiceView() {
   const title = esc(practiceTitle(s.title));
   return `<div class="practice-layout-bar" role="group" aria-label="乐谱工具">
 <div class="layout-buttons"><button data-layout="sidebar" aria-controls="practice-sidebar" aria-label="练习设置" title="展开或收起练习设置">${icon("panel-left-close")}</button></div>
-<h1 class="practice-current" title="${title}">${title}</h1>
+<div class="notation-switch" role="group" aria-label="谱式">${notationChoices()}</div>
 <div class="layout-buttons">
 <button data-print-score aria-label="打印乐谱" title="打印乐谱">${icon("printer")}<span>打印</span></button>
 <button data-layout="topbar" aria-controls="app-header" aria-label="顶栏导航" title="展开或收起顶栏导航">${icon("panel-top")}<span>顶栏</span></button>
@@ -439,7 +457,7 @@ function practiceView() {
 <div class="sidebar-section"><h3>${icon("gauge")}演奏速度</h3><div class="tempo-control"><label class="tempo-value"><input id="tempo-number" aria-label="输入练习速度 BPM" type="number" inputmode="numeric" min="20" max="300" step="1" value="${state.tempo}"><small>BPM</small></label><button class="original-speed" id="original-speed" title="恢复原速">${icon("rotate-ccw")}原速</button></div><input id="tempo" aria-label="练习速度" type="range" min="20" max="300" step="1" value="${state.tempo}"></div>
 <div class="sidebar-section"><h3>${icon(state.section === "guitar" ? "play" : "hand")}${state.section === "guitar" ? "播放设置" : "分手练习"}</h3><div class="hand-buttons" ${state.section === "guitar" ? "hidden" : ""}><button id="right-hand" aria-pressed="${state.rightEnabled}" class="hand-button right ${state.rightEnabled ? "enabled" : ""}">右手 ${icon("check")}</button><button id="left-hand" aria-pressed="${state.leftEnabled}" class="hand-button left ${state.leftEnabled ? "enabled" : ""}">左手 ${icon("check")}</button></div><label class="compact-toggle" for="metronome"><input id="metronome" type="checkbox" ${state.metronome ? "checked" : ""}>节拍器</label></div>
 <div class="sidebar-section"><h3>${icon("repeat-2")}片段循环</h3><div class="loop-controls"><input id="loop-start" aria-label="循环起始小节" type="number" min="1" max="${measureCount()}" value="${measureIndexAtBeat(state.loopStart) + 1}"><span>至</span><input id="loop-end" aria-label="循环结束小节" type="number" min="1" max="${measureCount()}" value="${measureIndexAtBeat(Math.max(0, state.loopEnd - 0.00001)) + 1}"><small>小节</small></div><label class="compact-toggle" for="loop"><input id="loop" type="checkbox" ${state.loopEnabled ? "checked" : ""}>开启循环</label></div>
-<div class="sidebar-section"><h3>${icon("list-music")}乐谱显示</h3><div class="notation-switch">${originalNotation(s) ? `<button data-mode="source" class="${state.mode === "source" ? "selected" : ""}">原图参考</button>` : ""}${state.section === "guitar" ? `<button data-mode="tab" class="${state.mode === "tab" ? "selected" : ""}">六线谱</button>` : `<button data-mode="staff" class="${state.mode === "staff" ? "selected" : ""}">五线谱</button><button data-mode="numbered" class="${state.mode === "numbered" ? "selected" : ""}">简谱</button>`}<button data-mode="roll" class="${state.mode === "roll" ? "selected" : ""}">${state.section === "guitar" ? "音高卷帘" : "钢琴卷帘"}</button></div><div class="sidebar-zoom-row"><span>谱面大小</span>${zoomControl()}</div><label class="compact-toggle" for="follow"><input id="follow" type="checkbox" ${state.follow ? "checked" : ""}>播放时自动跟随</label>${practiceSession.canKeepAwake ? `<label class="compact-toggle" for="keep-awake"><input id="keep-awake" type="checkbox" ${state.keepAwake ? "checked" : ""}>练习时保持屏幕常亮</label>` : ""}${state.section === "guitar" ? "" : `<label class="compact-toggle" for="show-fingering"><input id="show-fingering" type="checkbox" ${state.showFingering ? "checked" : ""}>显示指法数字</label>`}<div class="transpose-control"><span>移调</span><button id="transpose-down" aria-label="降低半音">−</button><span>${esc(s.mode ? tonalityLabel(s) : keyName(s.keySignature) + " 调")}</span><button id="transpose-up" aria-label="升高半音">＋</button></div></div>
+<div class="sidebar-section"><h3>${icon("list-music")}乐谱显示</h3><div class="sidebar-zoom-row"><span>谱面大小</span>${zoomControl()}</div><label class="compact-toggle" for="follow"><input id="follow" type="checkbox" ${state.follow ? "checked" : ""}>播放时自动跟随</label>${practiceSession.canKeepAwake ? `<label class="compact-toggle" for="keep-awake"><input id="keep-awake" type="checkbox" ${state.keepAwake ? "checked" : ""}>练习时保持屏幕常亮</label>` : ""}${state.section === "guitar" ? "" : `<label class="compact-toggle" for="show-fingering"><input id="show-fingering" type="checkbox" ${state.showFingering ? "checked" : ""}>显示指法数字</label>`}<div class="transpose-control"><span>移调</span><button id="transpose-down" aria-label="降低半音">−</button><span>${esc(s.mode ? tonalityLabel(s) : keyName(s.keySignature) + " 调")}</span><button id="transpose-up" aria-label="升高半音">＋</button></div></div>
 <div class="sidebar-section sidebar-instrument"><h3>${icon("headphones")}${sectionLabel()}音色</h3>${instrumentControls()}<div class="volume-control">${icon("volume-2")}<input id="volume" aria-label="音量" type="range" min="0" max="1" step="0.01" value="${state.volume}"></div></div>
 <div class="sidebar-footer"><button class="button secondary" data-edit-notes>${icon("pencil")}编辑与改编</button><button class="icon-button" data-export aria-label="导出乐谱" title="导出乐谱">${icon("download")}</button></div></aside>
 <section class="score-stage" aria-label="乐谱练习区域"><div id="notation" class="notation-area" aria-label="可点击定位的${sectionLabel()}乐谱"></div></section>
@@ -614,19 +632,53 @@ function refreshInstrumentUI() {
   if (preview) preview.disabled = state.instrumentInfo.status === "loading";
   updatePlayback(player.state);
 }
-function bindNotationModes() {
-  $$("[data-mode]").forEach(
-    (b) =>
-      (b.onclick = () => {
-        state.mode = b.dataset.mode;
-        if (state.mode !== "source")
-          localStorage.setItem(
-            sectionKey("qinban-mode", state.section),
-            JSON.stringify(state.mode),
-          );
-        render();
-      }),
+function notationChoices() {
+  const modes =
+    state.section === "guitar"
+      ? { tab: "六线谱", roll: "音高卷帘" }
+      : { staff: "五线谱", numbered: "简谱", roll: "钢琴卷帘" };
+  if (originalNotation()) modes.source = "原图参考";
+  const choices = Object.entries(modes);
+  return (
+    choices
+      .map(
+        ([mode, name]) =>
+          `<button data-mode="${mode}" aria-pressed="${state.mode === mode}">${name}</button>`,
+      )
+      .join("") +
+    `<select aria-label="切换谱式">${choices
+      .map(
+        ([mode, name]) =>
+          `<option value="${mode}" ${mode === state.mode ? "selected" : ""}>${name}</option>`,
+      )
+      .join("")}</select>`
   );
+}
+function bindNotationModes() {
+  const picker = $(".notation-switch select");
+  const buttons = $$(".notation-switch button");
+  function change(mode) {
+    if (state.mode === mode) return;
+    state.mode = mode;
+    if (mode !== "source") {
+      try {
+        localStorage.setItem(
+          sectionKey("qinban-mode", state.section),
+          JSON.stringify(mode),
+        );
+      } catch {
+        /* The current view still works without storage. */
+      }
+    }
+    picker.value = mode;
+    for (const button of buttons)
+      button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+    state.renderer?.destroy();
+    drawNotation();
+  }
+  picker.onchange = () => change(picker.value);
+  for (const button of buttons)
+    button.onclick = () => change(button.dataset.mode);
 }
 function bindPractice() {
   $("#piano-instrument").onchange = async (event) => {
@@ -859,13 +911,20 @@ function transpose(amount) {
     toast(e.message, true);
   }
 }
+let playPending = false;
 async function togglePlay() {
+  if (player.state === "playing") return player.pause();
+  if (playPending) return;
+  playPending = true;
+  updatePlayback(player.state);
   try {
-    if (player.state === "playing") player.pause();
-    else await player.play();
+    await player.play();
   } catch (e) {
     if (await playWithLightVoice(e)) return;
     toast(e.message || "音频播放失败", true);
+  } finally {
+    playPending = false;
+    updatePlayback(player.state);
   }
 }
 // Recorded samples can fail to load on a weak mobile connection. The built-in
@@ -896,12 +955,16 @@ function updatePlayback(playState) {
   if (playState !== "playing") rememberPractice();
   if (!$("#play")) return;
   const active = playState === "playing";
-  const loading = state.instrumentInfo.status === "loading" && !active;
-  $("#play").disabled = loading;
-  $("#play").innerHTML = icon(
-    loading ? "loader-circle" : active ? "pause" : "play",
-    loading ? "spin" : "",
-  );
+  // Background sample prefetch must not swallow the first Play gesture.
+  const loading = playPending && !active;
+  const button = $("#play");
+  const nextIcon = loading ? "loader-circle" : active ? "pause" : "play";
+  button.disabled = loading;
+  if (button.dataset.icon !== nextIcon) {
+    button.dataset.icon = nextIcon;
+    button.innerHTML = icon(nextIcon, loading ? "spin" : "");
+    refreshIcons();
+  }
   $("#play").setAttribute(
     "aria-label",
     loading ? "正在准备乐器音色" : active ? "暂停" : "播放",
@@ -917,7 +980,6 @@ function updatePlayback(playState) {
           : playState === "paused"
             ? "已暂停"
             : "准备练习";
-  refreshIcons();
 }
 function updateFrame(beat, active = []) {
   state.beat = beat;
@@ -925,7 +987,7 @@ function updateFrame(beat, active = []) {
   $("#seek").value = beat;
   $("#elapsed").textContent =
     `${Math.floor(player.elapsedSeconds / 60)}:${String(Math.floor(player.elapsedSeconds) % 60).padStart(2, "0")}`;
-  if (player.state !== "playing" && state.instrumentInfo.status !== "loading")
+  if (player.state !== "playing" && !playPending)
     $("#playback-label").textContent =
       beat >= state.score.durationBeats - 0.00001
         ? "播放完成"
@@ -951,7 +1013,8 @@ function drawNotation() {
         ? renderSourceNotation
         : state.mode === "tab"
           ? renderGuitarTab
-          : renderNotation;
+          : (container, score, options) =>
+              state.renderPractice(container, options);
     state.renderer = renderScore($("#notation"), state.score, {
       mode: state.mode,
       sourceNotation: originalNotation(),
@@ -967,6 +1030,17 @@ function drawNotation() {
       zoom: state.zoom,
       onZoom: (zoom) => setZoom(zoom, true),
     });
+    const score = state.score;
+    const heading = document.createElement("div");
+    heading.className = "practice-score-heading";
+    const title = esc(practiceTitle(score.title));
+    const meter = (
+      score.measureMap?.[0]?.timeSignature || score.timeSignature
+    ).join("/");
+    heading.innerHTML = `<span class="score-meter">${meter} <span aria-label="原速">♩ = ${score.tempo}</span></span>
+      <h1 class="practice-current" title="${title}">${title}</h1>
+      <span class="score-credit">${esc(score.composer === "未知" ? "" : score.composer || "")}</span>`;
+    $("#notation").prepend(heading);
     state.renderer.setBeat(state.beat);
     refreshZoomUI();
   } catch (e) {
@@ -1306,9 +1380,11 @@ window.addEventListener("pagehide", rememberPractice);
 // Load the instrument samples while the page is idle, so the first tap on
 // Play sounds at once. Data-saver connections wait for that tap.
 if (!navigator.connection?.saveData)
-  (window.requestIdleCallback || ((run) => setTimeout(run, 1200)))(
-    () => void player.warmUp(),
-  );
+  requestAnimationFrame(() => {
+    (window.requestIdleCallback || ((run) => setTimeout(run, 1200)))(
+      () => void player.warmUp(),
+    );
+  });
 if (STATIC_SITE) toast(STATIC_NOTICE);
 if (accountClient)
   window.addEventListener(

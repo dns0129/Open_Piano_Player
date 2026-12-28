@@ -75,7 +75,9 @@ async function svgImage(svg, appearance) {
       copies[i].style.setProperty(key, style.getPropertyValue(key));
   });
   copy
-    .querySelectorAll(".notation-hit,.notation-measure-shade,.notation-cursor")
+    .querySelectorAll(
+      ".notation-hit,.notation-note-glow,.notation-measure-shade,.notation-cursor",
+    )
     .forEach((node) => node.remove());
   const style = document.createElementNS("http://www.w3.org/2000/svg", "style");
   const [bravura, academico] = await Promise.all([

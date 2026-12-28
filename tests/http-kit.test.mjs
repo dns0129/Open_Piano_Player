@@ -28,7 +28,8 @@ test("constant-time comparison rejects equal-length strings of different byte si
 });
 
 test("static files revalidate with ETag and Last-Modified and answer 304 without a body", async (t) => {
-  const { mkdtemp, writeFile, utimes, rm } = await import("node:fs/promises");
+  const { mkdir, mkdtemp, writeFile, utimes, rm } =
+    await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const http = await import("node:http");
@@ -36,6 +37,9 @@ test("static files revalidate with ETag and Last-Modified and answer 304 without
   const dir = await mkdtemp(join(tmpdir(), "qinban-static-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(join(dir, "piano.mp3"), "sample-v1");
+  await mkdir(join(dir, "assets"));
+  const script = "/* bundle */".repeat(1000);
+  await writeFile(join(dir, "assets/app.js"), script);
   const fail = () => Object.assign(new Error("x"), { status: 404 });
   const errors = {
     tooLarge: fail,
@@ -49,7 +53,8 @@ test("static files revalidate with ETag and Last-Modified and answer 304 without
     serveStatic(req, res, {
       pathname: new URL(req.url, "http://x").pathname,
       distDir: dir,
-      types: { ".mp3": "audio/mpeg" },
+      types: { ".mp3": "audio/mpeg", ".js": "text/javascript" },
+      compressAssets: true,
       errors,
       cacheControl: "no-cache",
     }).catch((e) => {
@@ -60,6 +65,18 @@ test("static files revalidate with ETag and Last-Modified and answer 304 without
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
   const url = `http://127.0.0.1:${server.address().port}/piano.mp3`;
+  const asset = new URL("/assets/app.js", url);
+  const compressed = await fetch(asset, {
+    headers: { "accept-encoding": "gzip" },
+  });
+  assert.equal(compressed.headers.get("content-encoding"), "gzip");
+  assert.equal(compressed.headers.get("vary"), "Accept-Encoding");
+  assert.equal(await compressed.text(), script);
+  const plain = await fetch(asset, {
+    headers: { "accept-encoding": "gzip;q=0, identity" },
+  });
+  assert.equal(plain.headers.get("content-encoding"), null);
+  assert.equal(await plain.text(), script);
   const first = await fetch(url);
   assert.equal(first.status, 200);
   assert.equal(await first.text(), "sample-v1");

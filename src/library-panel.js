@@ -39,7 +39,7 @@ export function createLibraryPanel({
     openOnlineSearch,
   });
   const availableScores = () =>
-    (HOSTED ? client.catalogue : client.scores).filter(
+    (client.catalogue ?? client.scores).filter(
       (score) => scoreSection(score) === (state.section || "piano"),
     );
   function remember(score, sourceRecord, originalFile, options = {}) {
@@ -216,7 +216,7 @@ export function createLibraryPanel({
   // A piano-roll sketch of the opening bars gives each card a recognisable shape.
   function noteSketch(score) {
     const span = Math.min(score.durationBeats || 16, 16);
-    const notes = (score.notes || [])
+    const notes = (score.notes || score.preview || [])
       .filter((n) => n.beat < span)
       .slice(0, 240);
     if (!notes.length) return "";
