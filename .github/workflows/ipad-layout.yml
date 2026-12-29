@@ -167,7 +167,7 @@ jobs:
           await mkdir(out,{recursive:true})
           const playwright=createRequire(import.meta.url)('playwright')
           const browser=await playwright[engine].launch({headless:true})
-          const report={engine,revision,base,requests:[],issues:[],pages:[]}
+          const report={engine,revision,base,requests:[],issues:[],pages:[],localInstrument:[]}
           let pg
           try {
            const context=await browser.newContext({viewport:{width:834,height:1194},hasTouch:true,isMobile:true,locale:'zh-CN',serviceWorkers:'block',reducedMotion:'reduce'})
@@ -175,6 +175,12 @@ jobs:
              const req=r.request(),u=req.url()
              if(/^(blob:|data:|about:)/.test(u)) return r.continue()
              const path=new URL(u).pathname.slice(new URL(base).pathname.length)
+             // While reading a saved score the player may preload the piano. Serve its
+             // manifest and individual keys from the checked-out app, never the network.
+             if(req.method()==='GET' && u.startsWith(base) && /^audio\/piano\/(?:manifest\.json|(?:A|C|Ds|Fs)[0-8]\.mp3)$/.test(path)){
+               report.localInstrument.push(path)
+               return r.fulfill({path:'public/'+path})
+             }
              if(!['GET','HEAD'].includes(req.method())||!u.startsWith(base)||!(/^(?:index\.html|favicon\.svg|apple-touch-icon\.png|app\.webmanifest|cloud-library\/index\.json)?$/.test(path)||/^(?:assets|images|fonts|icons|models\/basic-pitch)\//.test(path))){
               report.issues.push(['unexpected',req.method(),path])
               return r.abort()
