@@ -1002,6 +1002,9 @@ body:has(.discovery) {
   .discover-songs {
     column-gap: 22px;
   }
+  .discover-row .discover-info strong {
+    text-wrap: balance;
+  }
   .discover-open {
     gap: 10px;
   }

@@ -1151,6 +1151,7 @@
     padding: 6px 9px;
   }
   .has-practice .compact-toggle {
+    display: flex;
     min-height: 44px;
     font-size: 13px;
     gap: 9px;

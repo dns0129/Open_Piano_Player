@@ -199,3 +199,51 @@ test("corrupt preferences and unavailable storage do not prevent reading a score
     }
   }
 });
+test("a compact iPad panel overlays the paper without saving a modal state or changing the pinned landscape panel", () => {
+  for (const [width, height] of [
+    [744, 1133],
+    [834, 1194],
+    [744, 580],
+    [959, 600],
+  ]) {
+    const t = setup(width, height);
+    try {
+      const side = t.shell.querySelector("#practice-sidebar");
+      const bar = t.shell.querySelector(".practice-layout-bar");
+      const trigger = bar.querySelector('[data-layout="sidebar"]');
+      const dock = t.shell.querySelector(".playback-dock");
+      assert.ok(t.shell.classList.contains("settings-overlay"));
+      assert.ok(t.shell.classList.contains("sidebar-hidden"));
+      trigger.focus();
+      t.click("sidebar");
+      assert.equal(side.getAttribute("role"), "dialog");
+      assert.equal(
+        t.window.document.activeElement,
+        side.querySelector("button"),
+      );
+      assert.ok(bar.inert && dock.inert);
+      t.window.document.dispatchEvent(
+        new t.window.KeyboardEvent("keydown", { key: "Escape" }),
+      );
+      assert.equal(t.window.document.activeElement, trigger);
+      assert.ok(!bar.inert && !dock.inert);
+      t.click("sidebar");
+      t.remount();
+      assert.ok(t.shell.classList.contains("sidebar-hidden"));
+      t.click("sidebar");
+      t.resize(1194, 834);
+      assert.equal(side.getAttribute("role"), "complementary");
+      assert.equal(side.hasAttribute("aria-modal"), false);
+      assert.ok(!dock.inert && !bar.inert && !side.inert);
+      t.click("sidebar");
+      t.resize(width, height);
+      assert.ok(t.shell.classList.contains("sidebar-hidden"));
+      t.click("sidebar");
+      t.resize(1194, 834);
+      assert.ok(!dock.inert && !bar.inert && side.inert);
+      assert.equal(t.window.document.activeElement, trigger);
+    } finally {
+      t.close();
+    }
+  }
+});

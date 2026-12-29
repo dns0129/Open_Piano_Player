@@ -38,6 +38,29 @@ export async function checkIPad(page, engine, sample) {
   const shot = async (view, capture = true) => {
     const { width, height } = page.viewportSize();
     const name = `${view}-${width}x${height}`;
+    if (await page.locator("#notation .notation-system").count()) {
+      // First paint is lazy. Every visible row must actually receive notes.
+      await page
+        .waitForFunction(
+          () => {
+            const paper = document
+              .querySelector("#notation")
+              .getBoundingClientRect();
+            const rows = [
+              ...document.querySelectorAll("#notation .notation-system"),
+            ].filter((row) => {
+              const r = row.getBoundingClientRect();
+              return r.bottom > paper.top + 1 && r.top < paper.bottom - 1;
+            });
+            return (
+              rows.length > 0 && rows.every((row) => row.querySelector("svg"))
+            );
+          },
+          null,
+          { timeout: 4000 },
+        )
+        .catch(() => issues.push(name + " visible rows remained blank"));
+    }
     const record = await page.evaluate(() => {
       const box = (s) => {
         const el = document.querySelector(s);
@@ -63,6 +86,8 @@ export async function checkIPad(page, engine, sample) {
         ".app-header",
         ".practice-layout-bar",
         ".notation-switch button",
+        ".practice-layout-bar .score-zoom",
+        ".notation-measure.is-current",
         "#notation",
         ".practice-sidebar",
         ".playback-dock",
@@ -70,6 +95,7 @@ export async function checkIPad(page, engine, sample) {
         "#seek",
         ".practice-keyboard",
         ".transcribe-body",
+        ".discussion-sheet",
       ];
       return {
         viewport: [innerWidth, innerHeight],
@@ -116,6 +142,16 @@ export async function checkIPad(page, engine, sample) {
     if (b["#notation"]) {
       if (view === "numbered")
         check(record.scroll < 2, "score title clipped after rotation");
+      if (view === "staff") {
+        const current = b[".notation-measure.is-current"];
+        const paper = b["#notation"];
+        check(
+          current &&
+            current.y + current.h / 2 >= paper.y &&
+            current.y + current.h / 2 <= paper.y + paper.h,
+          "current measure left the paper",
+        );
+      }
       for (const s of [
         ".practice-layout-bar",
         "#play",
@@ -151,6 +187,13 @@ export async function checkIPad(page, engine, sample) {
     await page.fill("#discover-query", "爱丽丝 贝多芬");
     assert.equal(await page.locator(".discover-row").count(), 1);
     await page.tap(".discover-heart");
+    await page.tap("[data-discuss]");
+    await visible(".discussion-sheet [data-items]:not([aria-busy])");
+    await shot("discussion");
+    await windowSize(1194, 834);
+    await shot("discussion");
+    await page.tap(".discussion-sheet [data-close]");
+    await windowSize(834, 1194);
     await page.tap('[data-notation="numbered"]');
     await page.tap(".discover-open");
     await visible("#notation [data-mode=numbered] svg");
@@ -193,6 +236,33 @@ export async function checkIPad(page, engine, sample) {
       assert.equal(await page.inputValue("#seek"), seek);
       await shot("staff");
     }
+    const measure = 71;
+    const locateBar = (n) =>
+      page.evaluate((n) => {
+        const paper = document.querySelector("#notation");
+        const host = Array.from(
+          paper.querySelectorAll(".notation-system"),
+        ).find(
+          (row) =>
+            +row.dataset.firstMeasure <= n && +row.dataset.lastMeasure >= n,
+        );
+        const b = host.getBoundingClientRect(),
+          p = paper.getBoundingClientRect();
+        return [b.top - p.top, b.bottom - p.top, p.height];
+      }, n);
+    const [distance] = await locateBar(measure);
+    await page.locator("#notation").evaluate((paper, delta) => {
+      paper.scrollTop += delta + 8;
+    }, distance);
+    await page.waitForTimeout(120);
+    await windowSize(834, 1194);
+    const [start, end, height] = await locateBar(measure);
+    assert.ok(
+      end > 0 && start < height,
+      "manual page turn lost after rotation " +
+        JSON.stringify([start, end, height]),
+    );
+    await shot("manual");
     await page.goto("/practice.html?view=audio");
     await visible("#choose-audio");
     for (const [w, h] of [
@@ -211,8 +281,17 @@ export async function checkIPad(page, engine, sample) {
       mimeType: "audio/wav",
     });
     await visible("#start-transcription");
+    await visible(
+      '#transcribe-options [data-audio-notation="staff"][aria-pressed="true"]',
+    );
     await shot("clip");
     await page.tap("#start-transcription");
+    await page
+      .locator(".transcribe-sheet [data-mode=staff] svg")
+      .first()
+      .waitFor({ timeout: 90000 });
+    await shot("result-staff");
+    await page.tap('.transcribe-result [data-audio-notation="numbered"]');
     await page
       .locator(".transcribe-sheet [data-mode=numbered] svg")
       .first()

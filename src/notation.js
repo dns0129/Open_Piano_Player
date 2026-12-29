@@ -306,6 +306,7 @@ function renderSystems(container, score, options, derived) {
     paintFrame = 0,
     followIndex = -1,
     followHold = 0,
+    readingPosition = null,
     pinch = null,
     visibilityObserver;
   const paintQueue = new Set();
@@ -1798,21 +1799,38 @@ function renderSystems(container, score, options, derived) {
     }
     return Math.max(240, Math.floor((container.clientWidth || 800) - padding));
   }
-  // The first visible system and how far it has been scrolled past, so a new
-  // layout (rotation, size change) reopens at the same bar.
+  // Remember the reader's place *before* the width changes. By the time the
+  // resize observer fires, SVGs have already stretched to the new paper, and
+  // the old scroll offset may now point at a completely different measure.
   function captureAnchor() {
     if (!systems.length || !container.getBoundingClientRect) return null;
     if (container.scrollTop <= 0) return { start: true };
-    const top = container.getBoundingClientRect().top;
-    for (const system of systems) {
-      const box = system.host.getBoundingClientRect();
-      if (box.bottom > top + 1)
-        return {
-          measure: system.firstMeasure,
-          ratio: box.height ? (top - box.top) / box.height : 0,
-        };
+    const { top, bottom, height } = container.getBoundingClientRect();
+    const cursor = measures[currentIndex]?.system.host.getBoundingClientRect();
+    if (cursor && height && options.autoScroll !== false) {
+      const center = (cursor.top + cursor.bottom) / 2;
+      if (center >= top && center <= bottom)
+        return { measure: currentIndex, center: (center - top) / height };
     }
-    return null;
+    // A manual page turn must survive rotation even if playback is elsewhere.
+    let low = 0,
+      high = systems.length - 1;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (systems[mid].host.getBoundingClientRect().bottom > top + 1)
+        high = mid;
+      else low = mid + 1;
+    }
+    const system = systems[low];
+    const box = system.host.getBoundingClientRect();
+    return {
+      measure: system.firstMeasure,
+      ratio: box.height ? (top - box.top) / box.height : 0,
+    };
+  }
+  function rememberPosition() {
+    if (!destroyed && !pinch && measuredWidth === container.clientWidth)
+      readingPosition = captureAnchor();
   }
   function restoreAnchor(anchor) {
     if (anchor?.start) {
@@ -1822,8 +1840,19 @@ function renderSystems(container, score, options, derived) {
     const system = anchor && measures[anchor.measure]?.system;
     if (!system) return;
     const box = system.host.getBoundingClientRect(),
-      top = container.getBoundingClientRect().top;
-    container.scrollTop += box.top - top + anchor.ratio * box.height;
+      paper = container.getBoundingClientRect();
+    const space = paper.height - box.height;
+    const offset =
+      anchor.center === undefined
+        ? -anchor.ratio * box.height
+        : space < 24
+          ? space / 2
+          : Math.min(
+              space - 12,
+              Math.max(12, anchor.center * paper.height - box.height / 2),
+            );
+    container.scrollTop += box.top - paper.top - offset;
+    paint(system);
   }
   function paint(system) {
     if (!system || system.drawn || destroyed) return;
@@ -1895,7 +1924,11 @@ function renderSystems(container, score, options, derived) {
                 else paintQueue.delete(system);
               }
             },
-            { rootMargin: scrollable ? "1400px" : "700px" },
+            // The paper scrolls inside a clipped column. Expanding only the
+            // page viewport cannot preload the systems just below that clip.
+            scrollable
+              ? { root: container, rootMargin: "420px 0px 720px" }
+              : { rootMargin: "700px" },
           )
         : null;
     for (const system of systems) {
@@ -1945,9 +1978,10 @@ function renderSystems(container, score, options, derived) {
       follow(measures[index]);
   }
   function relayout() {
-    const anchor = scrollable ? captureAnchor() : null;
+    const anchor = scrollable ? (readingPosition ?? captureAnchor()) : null;
     rebuild();
     restoreAnchor(anchor);
+    if (scrollable) rememberPosition();
   }
   function follow(info) {
     cancelAnimationFrame(scrollFrame);
@@ -2048,6 +2082,7 @@ function renderSystems(container, score, options, derived) {
     zoom = next;
     rebuild();
     restoreAnchor(anchor);
+    rememberPosition();
     if (notify) options.onZoom?.(zoom);
     return zoom;
   }
@@ -2102,6 +2137,7 @@ function renderSystems(container, score, options, derived) {
   const onGesture = (event) => event.preventDefault();
   const listeners = scrollable
     ? [
+        ["scroll", rememberPosition, { passive: true }],
         ["touchstart", onTouchStart, { passive: true }],
         ["touchmove", onTouchMove, { passive: false }],
         ["touchend", onTouchEnd, { passive: true }],
