@@ -1806,6 +1806,10 @@
   }
   .notation-page .notation-system > svg {
     display: block;
+    /* Intrinsic SVG height can outlive a grid resize in WebKit. The grid
+       owns both dimensions, including the final row above the player. */
+    position: absolute;
+    inset: 0;
   }
 }
 @media screen and (max-height: 760px), screen and (max-width: 740px) {

@@ -231,7 +231,15 @@ test("iPad practice fits four systems, turns by 16 measures and keeps a short fi
         );
       assert.deepEqual(groups(), [[4, 4, 4, 4], [4, 4, 4, 4], [1]]);
       assert.equal(host.querySelector(".notation-row"), null);
-      renderer.setBeat(0);
+      renderer.setBeat(16 * 4);
+      assert.deepEqual(
+        [...host.querySelectorAll(".is-current")].map(
+          (bar) => bar.dataset.measure,
+        ),
+        ["16"],
+        "resuming on another page clears the initial highlight",
+      );
+      renderer.setBeat(0, { reveal: true });
       renderer.turnPage(1);
       assert.equal(host.scrollTop, 948);
       assert.equal(host.querySelector(".is-current").dataset.measure, "0");
@@ -255,9 +263,24 @@ test("iPad practice fits four systems, turns by 16 measures and keeps a short fi
       renderer.setBeat(16 * 4, { reveal: true });
       assert.equal(host.scrollTop, 540);
       assert.equal(renderer.paged, true);
+      renderer.restorePage(32);
       renderer.setZoom(1.15);
       assert.equal(renderer.paged, false);
+      renderer.setZoom(1.3);
       renderer.setZoom(1);
+      assert.equal(
+        host.scrollTop,
+        1080,
+        "zoom reset stays on the page being read",
+      );
+      renderer.setZoom(1.15);
+      renderer.setBeat(0, { reveal: true });
+      renderer.setZoom(1);
+      assert.equal(
+        host.scrollTop,
+        0,
+        "a deliberate seek supersedes the saved page",
+      );
       assert.deepEqual(groups(), [[4, 4, 4, 4], [4, 4, 4, 4], [1]]);
       assert.equal(host.querySelectorAll(".notation-measure").length, 33);
     } finally {

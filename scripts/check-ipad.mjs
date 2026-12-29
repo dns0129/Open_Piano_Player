@@ -24,19 +24,27 @@ const sizes = [
   [375, 768],
 ];
 
-// The test piece has 105 bars. DOM measure indices are zero-based, while
+// The long test piece has 105 bars. DOM measure indices are zero-based, while
 // the page numbers below use the one-based labels seen by the reader.
-export async function checkScorePage(page, name, first, mode, issues) {
+export async function checkScorePage(
+  page,
+  name,
+  first,
+  mode,
+  issues,
+  total = 105,
+) {
   const { width, height } = page.viewportSize();
   if (width < 500 || width > 1400 || height < 500 || first == null) return;
   const expected = Array.from(
-    { length: Math.min(16, 106 - first) },
+    { length: Math.min(16, total - first + 1) },
     (_, i) => first + i,
   );
+  const counter = `${(first - 1) / 16 + 1} / ${Math.ceil(total / 16)}`;
   // A turn can involve native scroll snapping and deferred SVG engraving.
   await page
     .waitForFunction(
-      (first) => {
+      ({ first, counter }) => {
         const paper = document.querySelector("#notation");
         if (!paper) return false;
         const { top, bottom } = paper.getBoundingClientRect();
@@ -52,13 +60,13 @@ export async function checkScorePage(page, name, first, mode, issues) {
           rows[0]?.closest(".notation-page")?.clientHeight ===
             paper.clientHeight &&
           document.querySelector(".score-pagination output")?.textContent ===
-            `${(first - 1) / 16 + 1} / 7` &&
+            counter &&
           rows.every((row) => row.querySelector("svg")) &&
           Math.abs(paper.scrollTop - ((first - 1) / 16) * paper.clientHeight) <=
             1
         );
       },
-      first,
+      { first, counter },
       { timeout: 5000 },
     )
     .catch(() => issues.push(name + " page turn did not settle"));
@@ -133,6 +141,8 @@ export async function checkScorePage(page, name, first, mode, issues) {
       overflow: paper.scrollWidth - paper.clientWidth,
       zoom: document.querySelector("[data-zoom-value]")?.textContent,
       mode: paper.querySelector("[data-mode]")?.dataset.mode,
+      highlighted: paper.querySelectorAll(".notation-measure.is-current")
+        .length,
       current:
         Number(
           paper.querySelector(".notation-measure.is-current")?.dataset.measure,
@@ -147,9 +157,14 @@ export async function checkScorePage(page, name, first, mode, issues) {
   }
   if (result.zoom !== "100%") fail("expected the default 100% zoom");
   if (result.mode !== mode) fail("expected " + mode + " notation");
-  if (first === 49 && !name.includes("-turn-") && result.current !== 50)
+  if (result.highlighted !== 1) fail("expected a single selected measure");
+  if (
+    (first === 49 || first === 65) &&
+    !name.includes("-turn-") &&
+    result.current !== 50
+  )
     fail("lost the selected measure");
-  if (result.counter !== `${(first - 1) / 16 + 1} / 7`)
+  if (result.counter !== counter)
     fail("page counter does not match the visible measures");
   if (Math.abs(result.scrollTop - ((first - 1) / 16) * result.pageHeight) > 1)
     fail("scroll did not snap to the start of the page");
@@ -257,7 +272,7 @@ export async function checkIPad(page, engine, sample) {
     // Wait beyond the score resize debounce. Motion is reduced by this context.
     await page.waitForTimeout(230);
   };
-  const shot = async (view, capture = true, first = null) => {
+  const shot = async (view, capture = true, first = null, total = 105) => {
     const { width, height } = page.viewportSize();
     const name = `${view}-${width}x${height}`;
     const scorePage = await checkScorePage(
@@ -266,6 +281,7 @@ export async function checkIPad(page, engine, sample) {
       first,
       scoreMode,
       issues,
+      total,
     );
     if (await page.locator("#notation .notation-system").count()) {
       // First paint is lazy. Every visible row must actually receive notes.
@@ -716,6 +732,35 @@ export async function checkIPad(page, engine, sample) {
     await visible("#notation [data-mode=numbered] .notation-system svg");
     assert.match(await page.textContent("h1.practice-current"), /钢琴课录音/);
     await shot("reopened");
+    // Cover a dense piece, an exact single page and a short final line.
+    for (const [id, total, label] of [
+      ["intermediate-bach-bwv785", 20, "dense"],
+      ["beginner-burgmuller-op100-08", 16, "full"],
+      ["intermediate-chopin-op28-20", 13, "short"],
+    ]) {
+      await windowSize(834, 1194);
+      await page.goto("/practice.html?score=" + id + "&mode=numbered");
+      await visible("#notation [data-mode=numbered] svg");
+      for (scoreMode of ["numbered", "staff"]) {
+        if (scoreMode === "staff") {
+          await page.tap('.notation-switch [data-mode="staff"]');
+          await visible("#notation [data-mode=staff] svg");
+        }
+        for (const [w, h] of [
+          [834, 1194],
+          [1194, 834],
+        ]) {
+          await windowSize(w, h);
+          await shot(label + "-" + scoreMode, true, 1, total);
+        }
+        if (total > 16) {
+          await page.tap('[data-page-step="1"]');
+          await shot(label + "-last-" + scoreMode, true, 17, total);
+          await page.tap('[data-page-step="-1"]');
+          await shot(label + "-return-" + scoreMode, false, 1, total);
+        }
+      }
+    }
     assert.deepEqual(issues, []);
     console.log("PASS", engine, report.length, "tablet states");
   } finally {
