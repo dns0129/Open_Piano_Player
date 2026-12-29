@@ -11,19 +11,29 @@ concurrency:
   cancel-in-progress: true
 jobs:
   simulator:
-    runs-on: macos-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        device: [iPhone, iPad]
+        include:
+          - device: iPhone
+            runner: macos-15-intel
+          - device: iPad
+            runner: macos-26-intel
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Prepare Swift targets
         run: |
-          command -v xcodegen || brew install xcodegen
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip" | shasum -a 256 -c -
+          ditto -x -k xcodegen.zip .
+          export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          cd "$GITHUB_WORKSPACE"
           bash ios/generate.sh
       - name: Compile SwiftUI and UI test bundle
         run: bash ios/test-first-use.sh "${{ matrix.device }}" build

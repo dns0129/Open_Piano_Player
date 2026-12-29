@@ -20,22 +20,28 @@ struct FirstRoot: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var phase
 
+    private var dissolve: AnyTransition {
+        guard !reduced else { return .identity }
+        // Keep the outgoing surface visible until the new artwork has faded in.
+        return .asymmetric(
+            insertion: .opacity.animation(.easeOut(duration: 0.32)),
+            removal: .opacity.animation(.easeIn(duration: 0.20).delay(0.18)))
+    }
+
     var body: some View {
         ZStack {
-            LakeColor.night.ignoresSafeArea()
-            Group {
+            ZStack {
                 switch journey.step {
-                case .account:
-                    AccountLanding()
-                case .tutorial:
-                    LakeTutorial()
-                case .library:
-                    NativeLibraryHome()
+                case .account: AccountLanding()
+                case .tutorial: LakeTutorial()
+                case .library: NativeLibraryHome()
                 }
             }
-            .transition(reduced ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
+            .id(journey.step)
+            .transition(dissolve)
         }
-        .animation(reduced ? .none : .easeInOut(duration: 0.48), value: journey.step)
+        .background(LakeColor.night.ignoresSafeArea())
+        .animation(reduced ? .none : .easeInOut(duration: 0.38), value: journey.step)
         .preferredColorScheme(journey.step == .library ? .light : .dark)
         .task { await journey.configure() }
         .onChange(of: phase) { value in
