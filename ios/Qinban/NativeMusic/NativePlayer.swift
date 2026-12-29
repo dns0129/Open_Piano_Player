@@ -207,7 +207,7 @@ final class NativePlayer: ObservableObject {
 
     private func resumeNotes(at position: Double) {
         nextNote = notes.firstIndex { $0.beat >= position } ?? notes.count
-        for note in notes.prefix(nextNote) where note.beat + note.duration > position {
+        for note in notes.prefix(nextNote) where note.isSustaining(at: position) {
             sound(note, at: position)
             if !isPlaying { return }
         }

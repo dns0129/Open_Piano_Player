@@ -244,4 +244,9 @@ struct NativeNote: Decodable, Identifiable {
     var staffIndex: Int {
         (staff ?? (hand == "left" ? 2 : 1)) == 2 ? 1 : 0
     }
+
+    func isSustaining(at position: Double) -> Bool {
+        // Source onsets and lengths are independently rounded to six decimals.
+        beat < position && beat + duration > position + 0.0000015
+    }
 }

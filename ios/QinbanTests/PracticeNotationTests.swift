@@ -114,4 +114,22 @@ final class PracticeNotationTests: XCTestCase {
         XCTAssertTrue(events[1].heads[0].tieIn)
         XCTAssertFalse(events[2].heads[0].tieIn)
     }
+
+    func testOrnamentsShareTimeWithoutDroppingOrMovingAnAttack() throws {
+        for offsets in [[0, 1.5, 2, 2.385417, 2.5, 3],
+                        [0, 1.385417, 1.442708, 1.5, 2, 2.5, 3],
+                        [0, 0.184896, 0.333333, 0.666667, 1, 1.5, 3],
+                        [0, 1, 1.75, 1.875, 1.971354, 1.979166, 1.989583, 2, 3]] {
+            var input = [Fields]()
+            for i in 1..<offsets.count {
+                input.append(note(String(i), offsets[i - 1], offsets[i] - offsets[i - 1]))
+            }
+            let events = try notation(input, duration: 3, midi: true).bars[0].voices[0]
+            let attacks = events.compactMap(\.attack)
+            XCTAssertEqual(attacks, Array(offsets.dropLast()))
+            XCTAssertTrue(events.allSatisfy { $0.duration > 0 })
+            XCTAssertEqual(events.reduce(0) { $0 + $1.printedBeats * $1.timeScale }, 3, accuracy: 0.00001)
+            XCTAssertEqual(events.reduce(0) { $0 + $1.duration }, 3, accuracy: 0.00001)
+        }
+    }
 }

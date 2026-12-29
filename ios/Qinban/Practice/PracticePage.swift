@@ -59,6 +59,7 @@ extension PracticeNotation.Event {
 
 struct ScoreColumn {
     let beat: Double
+    var attack: Double?
     var left: CGFloat = 0
     var right: CGFloat = 0
     var flex: CGFloat = 0
@@ -84,6 +85,7 @@ struct ScoreSpacing {
         for event in bar.voices.joined() {
             let key = Self.tick(event.beat)
             var col = columns[key] ?? ScoreColumn(beat: event.beat)
+            if let onset = event.attack { col.attack = max(col.attack ?? onset, onset) }
             if staff {
                 let altered = StaffSpacing.accidentalSlots(event.heads)
                 let close = zip(event.heads, event.heads.dropFirst()).contains {
@@ -130,9 +132,9 @@ struct ScoreSpacing {
         let spare = max(0, width - minimum)
         let flex = max(0.01, columns.reduce(CGFloat(0)) { $0 + $1.flex })
         var x = start + prefix.width + edge + spare * 0.10
-        var points = [Int: CGFloat]()
+        var points = [Int: (beat: Double, x: CGFloat)]()
         for col in columns {
-            points[Self.tick(col.beat)] = x + col.left
+            points[Self.tick(col.beat)] = (col.attack ?? col.beat, x + col.left)
             x += col.left + col.right + (style == .staff ? 0.51 : 0.28) + col.flex / flex * spare * 0.90
         }
         return ScoreMeasure(bar: bar, left: start, right: start + width, anchors: points, prefix: prefix)
@@ -142,10 +144,10 @@ struct ScoreSpacing {
 struct ScoreMeasure {
     let bar: PracticeNotation.Bar
     let left, right: CGFloat
-    let anchors: [Int: CGFloat]
+    let anchors: [Int: (beat: Double, x: CGFloat)]
     let prefix: ScorePrefix
 
-    func x(_ beat: Double) -> CGFloat { anchors[ScoreSpacing.tick(beat)] ?? 0.5 * (left + right) }
+    func x(_ beat: Double) -> CGFloat { anchors[ScoreSpacing.tick(beat)]?.x ?? 0.5 * (left + right) }
 
     func groups(_ events: [PracticeNotation.Event]) -> [[Int]] {
         let meter = bar.meter

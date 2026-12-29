@@ -144,8 +144,8 @@ private struct ScoreSystem {
             let offset = min((right - x) / 2, CGFloat(title.count) * tagSize * 0.43 + 2)
             labels.label(title, x + offset, labelY, height: min(tagSize, (right - x) / CGFloat(title.count)), quiet: true)
             let box = CGRect(x: x, y: frame.minY, width: right - x, height: frame.height)
-            let anchors = measure.anchors.sorted { $0.key < $1.key }.map {
-                (beat: max(bar.beat, Double($0.key) / 100_000), x: left + $0.value * unit)
+            let anchors = measure.anchors.values.sorted { $0.beat < $1.beat }.map {
+                (beat: max(bar.beat, $0.beat), x: left + $0.x * unit)
             }
             bars.append(.init(index: bar.index, beat: bar.beat, end: bar.beat + bar.duration,
                               frame: box, anchors: anchors))
@@ -224,7 +224,10 @@ private struct ScoreSystem {
             }
         }
         layers.insert(.init(ink: frame, origin: .zero, unit: 1), at: 0)
-        self.bounds = bounds.union(frame.bounds)
+        // A single numbered voice has no clef, brace or hand label. Keep the
+        // first bar's touch area and number inside the sheet even in that case.
+        let fullInk = bounds.union(frame.bounds)
+        self.bounds = fullInk.union(CGRect(x: margin, y: fullInk.minY, width: x - margin, height: fullInk.height))
         self.layers = layers
     }
 }

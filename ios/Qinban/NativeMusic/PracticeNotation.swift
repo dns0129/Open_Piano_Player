@@ -12,9 +12,11 @@ struct PracticeNotation {
 
     struct Event {
         let beat, duration: Double
+        let attack: Double?
         let heads: [Head]
         let denominator, dots: Int
         let tuplet: Int?
+        let timeScale: Double
 
         var printedBeats: Double {
             4 / Double(denominator) * (2 - pow(0.5, Double(dots)))
@@ -158,18 +160,27 @@ private extension PracticeNotation {
             if span.end < end - epsilon { boundaries.append(span.end) }
         }
         boundaries.sort()
+        var cuts = [bar.beat]
+        for boundary in boundaries where boundary > cuts[cuts.count - 1] + epsilon {
+            cuts.append(boundary)
+        }
+        let rhythm = Value.plan(cuts)
 
         var events: [Event] = []
         var accidentals: [Int: Int] = [:]
         var beat = bar.beat
-        for stop in boundaries where stop > beat + epsilon {
+        for (index, stop) in cuts.dropFirst().enumerated() {
             let sounding = spans.filter { $0.beat < stop - epsilon && $0.end > beat + epsilon }
             let notes = sounding.filter { $0.note != nil }
             let sources = notes.isEmpty ? sounding : notes
             let written = sources.first {
                 $0.rhythm != nil && abs($0.beat - beat) < epsilon && abs($0.end - stop) < epsilon
             }?.rhythm
-            for value in Value.split(stop - beat, written: written) {
+            let values = written.flatMap { Value.written($0, duration: stop - beat) } ?? rhythm[index]
+            for value in values {
+                let attack = notes.compactMap { span in
+                    abs(span.beat - beat) < epsilon ? span.note?.beat : nil
+                }.max()
                 let heads = notes.compactMap { span -> Head? in
                     guard let note = span.note, let pitch = span.pitch else { return nil }
                     let tieIn = span.tieIn || span.beat < beat - epsilon
@@ -184,8 +195,9 @@ private extension PracticeNotation {
                     return Head(midi: note.midi, step: pitch.step, octave: pitch.octave,
                                 alter: pitch.alter, accidental: accidental, tieIn: tieIn, tieOut: tieOut)
                 }.sorted { $0.midi < $1.midi }
-                events.append(Event(beat: beat, duration: value.duration, heads: heads,
-                                    denominator: value.denominator, dots: value.dots, tuplet: value.tuplet))
+                events.append(Event(beat: beat, duration: value.duration, attack: attack, heads: heads,
+                                    denominator: value.denominator, dots: value.dots,
+                                    tuplet: value.tuplet, timeScale: value.timeScale))
                 beat += value.duration
             }
             beat = stop
@@ -244,6 +256,7 @@ private extension PracticeNotation {
         let duration: Double
         let denominator, dots: Int
         let tuplet: Int?
+        var timeScale: Double = 1
 
         static let denominators = [
             "whole": 1, "half": 2, "quarter": 4, "eighth": 8, "16th": 16,
@@ -261,16 +274,17 @@ private extension PracticeNotation {
             return values
         }()
 
-        static func split(_ duration: Double, written: NativeNote.Rhythm?) -> [Value] {
-            if let written, let denominator = denominators[written.type], (0...3).contains(written.dots) {
-                let tuplets = written.tuplets ?? []
-                let expected = 4 / Double(denominator) * (2 - pow(0.5, Double(written.dots)))
-                let beats = tuplets.reduce(expected) { $0 * Double($1.normal) / Double($1.actual) }
-                if abs(beats - duration) < epsilon {
-                    return [Value(duration: duration, denominator: denominator, dots: written.dots,
-                                  tuplet: tuplets.first?.actual)]
-                }
-            }
+        static func written(_ written: NativeNote.Rhythm, duration: Double) -> [Value]? {
+            guard let denominator = denominators[written.type], (0...3).contains(written.dots) else { return nil }
+            let tuplets = written.tuplets ?? []
+            let expected = 4 / Double(denominator) * (2 - pow(0.5, Double(written.dots)))
+            let factor = tuplets.reduce(1.0) { $0 * Double($1.normal) / Double($1.actual) }
+            guard abs(expected * factor - duration) < epsilon else { return nil }
+            return [Value(duration: duration, denominator: denominator, dots: written.dots,
+                          tuplet: tuplets.first?.actual, timeScale: factor)]
+        }
+
+        static func exact(_ duration: Double) -> [Value]? {
             if let value = regular.first(where: { abs($0.duration - duration) < epsilon }) {
                 return [value]
             }
@@ -279,15 +293,15 @@ private extension PracticeNotation {
                 if let value = regular.first(where: {
                     $0.dots == 0 && abs($0.duration * normal / Double(actual) - duration) < epsilon
                 }) {
-                    return [Value(duration: duration, denominator: value.denominator, dots: 0, tuplet: actual)]
+                    return [Value(duration: duration, denominator: value.denominator, dots: 0,
+                                  tuplet: actual, timeScale: normal / Double(actual))]
                 }
             }
 
-            // Decompose ordinary spans into tied values. Keep irregular MIDI gaps intact.
             if abs(duration * 256 - (duration * 256).rounded()) < epsilon * 256 {
                 var remaining = duration
                 var values: [Value] = []
-                for value in regular {
+                for value in regular where value.dots <= 1 && value.duration >= 1.0 / 64 {
                     while remaining >= value.duration - epsilon {
                         values.append(value)
                         remaining -= value.duration
@@ -295,8 +309,66 @@ private extension PracticeNotation {
                 }
                 if abs(remaining) < epsilon { return values }
             }
-            let denominator = Int(exp2(min(8, max(0, log2(4 / duration).rounded()))))
-            return [Value(duration: duration, denominator: denominator, dots: 0, tuplet: nil)]
+            return nil
+        }
+
+        /// MIDI ornaments borrow time from the adjacent note. Round the shared
+        /// boundaries, never each duration in isolation. An exact sixteenth-note
+        /// boundary closes the group so an adjustment cannot drift into the next.
+        static func plan(_ cuts: [Double]) -> [[Value]] {
+            var result = zip(cuts, cuts.dropFirst()).map { exact($1 - $0) ?? [] }
+            guard result.contains(where: \.isEmpty) else { return result }
+            var start = 0
+            for end in cuts.indices.dropFirst() {
+                let offset = cuts[end] - cuts[0]
+                guard end == cuts.count - 1 || abs(offset * 4 - (offset * 4).rounded()) < epsilon else { continue }
+                defer { start = end }
+                guard result[start..<end].contains(where: \.isEmpty) else { continue }
+                let points = cuts[start...end].map { $0 - cuts[start] }
+                let span = cuts[end] - cuts[start]
+                let ternary = points.contains {
+                    abs($0 * 12 - ($0 * 12).rounded()) < epsilon && abs($0 * 4 - ($0 * 4).rounded()) > epsilon
+                }
+                let grids = ternary ? [24, 48, 96] : [16, 32, 64]
+                var resolved = false
+                for grid in grids {
+                    let scale = Double(grid)
+                    let ticks = points.map { Int(($0 * scale).rounded()) }
+                    guard abs(Double(ticks.last ?? 0) / scale - span) < epsilon else { continue }
+                    let total = ticks[ticks.count - 1]
+                    guard total >= end - start else { continue }
+                    if grid != grids.last && zip(ticks, ticks.dropFirst()).contains(where: { $0 >= $1 }) { continue }
+                    var previous = 0
+                    var adjusted = [[Value]]()
+                    for i in 1..<ticks.count {
+                        let stop = max(previous + 1, min(total - (ticks.count - 1 - i), ticks[i]))
+                        let written = Double(stop - previous) / scale
+                        let played = points[i] - points[i - 1]
+                        let factor = ternary ? 2.0 / 3 : 1.0
+                        guard let parts = exact(written / factor) else { break }
+                        adjusted.append(parts.map {
+                            Value(duration: played * ($0.duration * factor / written), denominator: $0.denominator,
+                                  dots: $0.dots, tuplet: ternary ? 3 : nil, timeScale: factor)
+                        })
+                        previous = stop
+                    }
+                    if adjusted.count == end - start {
+                        result.replaceSubrange(start..<end, with: adjusted)
+                        resolved = true
+                        break
+                    }
+                }
+                if !resolved {
+                    // Preserve every attack in an unmetered fragment shorter
+                    // than the smallest glyph supported by our font.
+                    for i in start..<end where result[i].isEmpty {
+                        let d = cuts[i + 1] - cuts[i]
+                        let denominator = Int(exp2(min(8, max(0, log2(4 / d).rounded()))))
+                        result[i] = [Value(duration: d, denominator: denominator, dots: 0, tuplet: nil)]
+                    }
+                }
+            }
+            return result
         }
     }
 }
