@@ -18,9 +18,23 @@ private struct QinbanRootView: View {
     var body: some View {
         NavigationStack {
             ZStack(alignment: .top) {
-                Color(red: 0.984, green: 0.973, blue: 0.937).ignoresSafeArea()
+                Color(red: 1, green: 0.996, blue: 0.984).ignoresSafeArea()
                 if let webView = model.webView {
                     HostedWebView(webView: webView)
+                        .alert("琴伴", isPresented: Binding(
+                            get: { model.pageDialog != nil },
+                            set: { shown in
+                                guard !shown, let dialog = model.pageDialog else { return }
+                                // The selected button gets the first chance to reply.
+                                Task { @MainActor in model.answer(dialog, with: nil) }
+                            }
+                        ), presenting: model.pageDialog) { dialog in
+                            if dialog.allowsInput {
+                                TextField("修订编号", text: $model.dialogText).keyboardType(.numberPad)
+                            }
+                            Button("取消", role: .cancel) { model.answer(dialog, with: nil) }
+                            Button("确认") { model.answer(dialog, with: model.dialogText) }
+                        } message: { dialog in Text(dialog.message) }
                 }
                 if model.isLoading {
                     ProgressView().progressViewStyle(.linear).tint(Color.accentColor)
@@ -29,7 +43,7 @@ private struct QinbanRootView: View {
                 if let error = model.loadingError {
                     VStack(spacing: 18) {
                         Image(systemName: "pianokeys").font(.system(size: 42)).foregroundStyle(Color.accentColor)
-                        Text("与你的下一首曲子相伴").font(.title3.weight(.semibold))
+                        Text("暂时无法打开琴伴").font(.title3.weight(.semibold))
                         Text(error).font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         Button("重新连接", action: model.reload).buttonStyle(.borderedProminent)
                             .disabled(model.isLoading)
@@ -41,6 +55,7 @@ private struct QinbanRootView: View {
             }
             .navigationTitle("琴伴")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(model.canGoBack ? .visible : .hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button(action: model.goBack) { Image(systemName: "chevron.left") }

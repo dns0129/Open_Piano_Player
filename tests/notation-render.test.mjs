@@ -855,3 +855,229 @@ test("rehearsal and words render as safe measure headers in staff, numbered and 
     dom.window.close();
   }
 });
+test("phone-sized numbered transcriptions omit empty hands and reserve room between dots, beams, fingerings and adjacent taps", () => {
+  const dom = new JSDOM('<div id="host"></div>');
+  const saved = {
+    document: globalThis.document,
+    window: globalThis.window,
+    cancelAnimationFrame: globalThis.cancelAnimationFrame,
+  };
+  let renderer;
+  try {
+    globalThis.document = dom.window.document;
+    globalThis.window = dom.window;
+    globalThis.cancelAnimationFrame = () => {};
+    const host = document.querySelector("#host");
+    Object.defineProperty(host, "clientWidth", { value: 350 });
+    const score = {
+      source: { kind: "audio-transcription" },
+      tempo: 96,
+      keySignature: 0,
+      timeSignature: [4, 4],
+      durationBeats: 4,
+      notes: [60, 64, 67].map((midi, i) => ({
+        id: "chord" + i,
+        beat: 0,
+        duration: 1,
+        midi,
+        hand: "right",
+      })),
+    };
+    const draw = (notes, options = {}) => {
+      renderer?.destroy();
+      renderer = renderNotation(
+        host,
+        { ...score, notes },
+        {
+          mode: "numbered",
+          autoScroll: false,
+          showFingering: false,
+          ...options,
+        },
+      );
+      return Array.from(host.querySelectorAll(".notation-row-label")).map(
+        (el) => el.textContent,
+      );
+    };
+    const read = (node, key) => Number(node.getAttribute(key));
+    assert.deepEqual(draw(score.notes), ["右手"]);
+    const pitches = () =>
+      Array.from(
+        host.querySelectorAll(
+          'text.notation-pitch:not(.notation-rest)[text-anchor="middle"]',
+        ),
+      ).filter((node) => /^[1-7]$/.test(node.textContent));
+    const steps = pitches().map((el) => read(el, "y"));
+    assert.equal(steps.length, 3);
+    assert.equal(steps[0] - steps[1], 30);
+    assert.equal(steps[1] - steps[2], 30);
+    const low = score.notes.slice(0, 2).map((note, i) => ({
+      ...note,
+      midi: i ? 36 : 24,
+      hand: "left",
+      duration: 0.25,
+    }));
+    assert.deepEqual(
+      draw(low, {
+        showFingering: true,
+        fingerings: new Map([["chord0", { source: "written", finger: 5 }]]),
+      }),
+      ["左手"],
+    );
+    const lowerY = read(pitches()[0], "y"),
+      upperY = read(pitches()[1], "y");
+    const dots = Array.from(host.querySelectorAll('circle[r="1.45"]')).map(
+      (dot) => read(dot, "cy"),
+    );
+    assert.ok(
+      dots.includes(upperY + 15) && dots.includes(upperY + 20),
+      "two low dots remain below the two beams",
+    );
+    assert.ok(
+      upperY + 20 < read(host.querySelector(".notation-fingering"), "y") - 10,
+    );
+    assert.ok(lowerY - upperY > 45);
+    const run = [60, 61, 62, 64].map((midi, i) => ({
+      beat: i * 0.25,
+      duration: 0.25,
+      id: "run" + i,
+      hand: "right",
+      midi,
+    }));
+    let sought;
+    assert.deepEqual(
+      draw(run, {
+        onSeek: (beat) => {
+          sought = beat;
+        },
+      }),
+      ["旋律"],
+    );
+    const targets = [...host.querySelectorAll(".notation-hit")];
+    for (let i = 0; i < targets.length; i++) {
+      const x = read(targets[i], "x"),
+        width = read(targets[i], "width");
+      assert.ok(width > 0);
+      if (i + 1 < targets.length)
+        assert.ok(Math.abs(x + width - read(targets[i + 1], "x")) < 0.001);
+    }
+    targets[1].dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "Enter" }),
+    );
+    assert.equal(sought, 0.25);
+    const both = draw([...run, { ...low[0], beat: 0.25, id: "bass" }]);
+    assert.deepEqual(both, ["右手", "左手"]);
+    assert.equal(
+      read(
+        host.querySelector('[data-note-ids="bass"]').nextElementSibling,
+        "x",
+      ),
+      read(
+        host.querySelector('[data-note-ids="run1"]').nextElementSibling,
+        "x",
+      ),
+    );
+    const glyphs = () =>
+      [...host.querySelectorAll('.notation-pitch[text-anchor="middle"]')]
+        .map((n) => n.textContent)
+        .join("");
+    draw([{ ...score.notes[0], duration: 3 }]);
+    assert.equal(
+      glyphs(),
+      "1——0",
+      "a three-beat note occupies three written beats",
+    );
+    assert.equal(host.querySelectorAll(".notation-duration-dot").length, 0);
+    draw([{ ...score.notes[0], duration: 1.5 }]);
+    assert.equal(
+      host.querySelectorAll(".notation-duration-dot:not(.notation-rest)")
+        .length > 0,
+      true,
+    );
+    score.durationBeats = 8;
+    draw([
+      { ...score.notes[0], duration: 4 },
+      { ...low[0], id: "lowEnd", beat: 4, duration: 2 },
+    ]);
+    assert.equal(
+      host.querySelectorAll(".notation-rest").length,
+      10,
+      "the empty measures use four zeros and a half rest uses two",
+    );
+    assert.equal(
+      [...host.querySelectorAll(".notation-rest")].every(
+        (n) => n.textContent === "0",
+      ),
+      true,
+    );
+    assert.equal(
+      glyphs().split("—").length - 1,
+      4,
+      "only pitched notes get prolongation dashes",
+    );
+  } finally {
+    renderer?.destroy();
+    Object.assign(globalThis, saved);
+    dom.window.close();
+  }
+});
+test("numbered ties stay level when a lower chord tone ends or enters under held pitches", () => {
+  const dom = new JSDOM('<div id="host"></div>');
+  const saved = {
+    document: globalThis.document,
+    window: globalThis.window,
+    cancelAnimationFrame: globalThis.cancelAnimationFrame,
+  };
+  let renderer;
+  try {
+    globalThis.document = dom.window.document;
+    globalThis.window = dom.window;
+    globalThis.cancelAnimationFrame = () => {};
+    const host = document.querySelector("#host");
+    Object.defineProperty(host, "clientWidth", { value: 390 });
+    const notes = [
+      { id: "bottom1", midi: 60, beat: 0, duration: 0.5 },
+      { id: "middle", midi: 64, beat: 0, duration: 2 },
+      { id: "top", midi: 67, beat: 0, duration: 2 },
+      { id: "bottom2", midi: 60, beat: 1, duration: 1 },
+      { id: "regular", midi: 60, beat: 3, duration: 1 },
+    ].map((n) => ({ ...n, hand: "right" }));
+    renderer = renderNotation(
+      host,
+      {
+        notes,
+        tempo: 80,
+        timeSignature: [4, 4],
+        keySignature: 0,
+        durationBeats: 4,
+      },
+      { mode: "numbered", showFingering: false, autoScroll: false },
+    );
+    const ties = Array.from(host.querySelectorAll("path.notation-tie"));
+    assert.equal(ties.length, 4);
+    for (const path of ties) {
+      const coords = path
+        .getAttribute("d")
+        .split(" ")
+        .filter((v) => !isNaN(Number(v)))
+        .map(Number);
+      assert.equal(coords[1], coords.at(-1), path.getAttribute("d"));
+    }
+    const base = host.querySelector(
+      '[data-note-ids="regular"]',
+    ).nextElementSibling;
+    const held = host.querySelector('[data-beat="0.5"][data-note-ids]');
+    const pitch = held.nextElementSibling;
+    assert.ok(Number(pitch.getAttribute("y")) < Number(base.getAttribute("y")));
+    assert.ok(Number(held.getAttribute("y")) < Number(pitch.getAttribute("y")));
+    assert.ok(
+      Number(held.getAttribute("y")) + Number(held.getAttribute("height")) >
+        Number(pitch.getAttribute("y")),
+    );
+    assert.equal(host.querySelectorAll(".notation-error").length, 0);
+  } finally {
+    renderer?.destroy();
+    Object.assign(globalThis, saved);
+    dom.window.close();
+  }
+});

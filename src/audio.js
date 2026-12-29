@@ -230,6 +230,12 @@ export class PianoPlayer {
     this._emitFrame();
   }
 
+  // Called in a user gesture before a public score has loaded. No notes
+  // are scheduled until the selected score has been checked and installed.
+  async unlock() {
+    await this._startAudio();
+  }
+
   async play() {
     if (!this._score || !this._duration || this._state === "playing") return;
     const generation = (this._playGeneration = (this._playGeneration || 0) + 1);

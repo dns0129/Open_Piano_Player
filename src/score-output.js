@@ -48,19 +48,43 @@ export function createScoreOutput({
     const number = (label, name, min, max) =>
       `<label class="field">${label}<input type="number" data-print-setting="${name}" aria-label="${label}" min="${min}" max="${max}" step="1"></label>`;
     modal(
-      "打印乐谱",
-      `<p class="form-note">自定义整首乐谱的外观，预览首页后下载 PDF 或打印。导出保留当前移调和编配。</p><div class="score-print-workspace"><div class="score-print-controls"><div class="print-settings-grid">
-<label class="field">乐谱形式<select id="print-score-mode">${score.instrument === "guitar" ? '<option value="tab">吉他六线谱</option>' : '<option value="staff">五线谱</option><option value="numbered">简谱</option>'}${sourceNotation ? '<option value="source">原图参考</option>' : ""}</select></label>
-${field("谱面样式", "pageStyle", PRINT_PAGE_STYLES)}
-${field("标题与文字字体", "textFont", PRINT_TEXT_FONTS)}${field("五线谱符号字体", "musicFont", PRINT_MUSIC_FONTS)}
-${input("抬头标题", "title", 140)}${input("副标题（可留空）", "subtitle", 140)}
-${field("抬头格式", "headerFormat", { center: "居中抬头", left: "左对齐抬头", framed: "边框抬头" })}${number("标题字号", "titleSize", 18, 34)}
-${input("作谱人署名", "credit", 120)}
-<label class="field">署名标签<input data-print-setting="creditLabel" aria-label="署名标签" maxlength="16" placeholder="作曲 / 编配 / 制谱"></label>
-${field("作谱人位置", "creditPosition", { right: "右侧", left: "左侧", center: "居中", "under-title": "标题下方", hidden: "隐藏署名" })}
-${number("页边距（mm）", "marginMM", 10, 24)}${number("谱面大小（%）", "scoreScale", 80, 120)}
-<label class="compact-toggle"><input type="checkbox" data-print-setting="showDetails">显示拍号与速度</label><label class="compact-toggle"><input type="checkbox" data-print-setting="showPageNumbers">显示页码</label>
-</div><p id="print-source-note" class="form-note" hidden>原图参考会保留图片内的音符、文字和署名；字体与抬头设置用于新页眉，符号字体用于五线谱，谱面大小用于数字谱。</p><p class="form-note">外观选项会记住；标题和署名仅用于本次导出。文字字体使用设备字体，缺少时采用同类回退。</p><button type="button" class="text-button" id="print-reset">恢复默认外观</button></div><div class="score-print-preview"><div class="print-preview-caption"><strong>首页预览</strong><span id="print-preview-status" role="status" aria-live="polite">正在排版…</span></div><div id="print-preview-paper" aria-label="乐谱打印首页预览"></div><p class="form-note">完整 PDF 会自动分页，保持每个谱行完整。</p></div></div><div class="print-score-actions"><button class="button primary" data-score-output="pdf">${icon("download")}下载 PDF</button><button class="button secondary" data-score-output="print">${icon("printer")}打印乐谱</button><button class="button primary" id="print-handoff" hidden>${icon("arrow-up-right")}<span>保存或发送 PDF</span></button></div><p id="print-score-status" class="form-note" role="status" aria-live="polite"></p>`,
+      "打印与保存 PDF",
+      `<div class="score-print-workspace"><div class="score-print-controls">
+      <div class="print-settings-grid">
+        <label class="field">乐谱形式<select id="print-score-mode">${score.instrument === "guitar" ? '<option value="tab">吉他六线谱</option>' : '<option value="staff">五线谱</option><option value="numbered">简谱</option>'}${sourceNotation ? '<option value="source">原图参考</option>' : ""}</select></label>
+        ${field("谱面样式", "pageStyle", PRINT_PAGE_STYLES)}
+        ${input("标题", "title", 140)}
+      </div>
+      <details class="print-details" ${matchMedia("(min-width: 900px) and (min-height: 720px)").matches ? "open" : ""}>
+        <summary>字体、署名与页面设置</summary>
+        <div class="print-settings-grid">
+          ${field("文字字体", "textFont", PRINT_TEXT_FONTS)}${field("五线谱符号字体", "musicFont", PRINT_MUSIC_FONTS)}
+          ${input("副标题（可选）", "subtitle", 140)}
+          ${field("标题位置", "headerFormat", { center: "居中", left: "左对齐", framed: "带边框" })}${number("标题字号", "titleSize", 18, 34)}
+          ${input("署名", "credit", 120)}
+          <label class="field">署名标签<input data-print-setting="creditLabel" aria-label="署名标签" maxlength="16" placeholder="作曲、编配等"></label>
+          ${field("署名位置", "creditPosition", { right: "右侧", left: "左侧", center: "居中", "under-title": "标题下方", hidden: "隐藏署名" })}
+          ${number("页边距（mm）", "marginMM", 10, 24)}${number("谱面大小（%）", "scoreScale", 80, 120)}
+          <label class="compact-toggle"><input type="checkbox" data-print-setting="showDetails">拍号与速度</label>
+          <label class="compact-toggle"><input type="checkbox" data-print-setting="showPageNumbers">页码</label>
+        </div>
+        <p class="form-note">保留外观设置。标题和署名只用于本次导出。</p>
+        <button type="button" class="text-button" id="print-reset">恢复默认外观</button>
+      </details>
+      <p id="print-source-note" class="form-note" hidden>原图内的文字和署名会保留。标题和署名设置只影响新页眉。</p>
+      </div>
+      <div class="score-print-preview">
+        <div class="print-preview-caption"><strong>首页预览</strong><span id="print-preview-status" role="status" aria-live="polite">正在排版…</span></div>
+        <div id="print-preview-paper" aria-label="乐谱打印首页预览"></div>
+      </div></div>
+      <div class="print-score-footer">
+        <p id="print-score-status" class="form-note" role="status" aria-live="polite"></p>
+        <div class="print-score-actions">
+          <button class="button primary" data-score-output="pdf">${icon("download")}保存 PDF</button>
+          <button class="button primary" id="print-handoff" hidden>${icon("arrow-up-right")}<span>分享 PDF</span></button>
+          <button class="button secondary" data-score-output="print">${icon("printer")}打印乐谱</button>
+        </div>
+      </div>`,
     );
     const select = $("#print-score-mode"),
       status = $("#print-score-status"),
@@ -144,6 +168,7 @@ ${number("页边距（mm）", "marginMM", 10, 24)}${number("谱面大小（%）"
         });
         if (!status.isConnected || epoch !== revision || busy) return;
         const canvas = await layout.render(0);
+        if (!status.isConnected || epoch !== revision || busy) return;
         canvas.setAttribute("role", "img");
         canvas.setAttribute("aria-label", "自定义乐谱首页");
         paper.replaceChildren(canvas);
@@ -164,6 +189,7 @@ ${number("页边距（mm）", "marginMM", 10, 24)}${number("谱面大小（%）"
     function changed() {
       revision++;
       clearTimeout(timer);
+      forget();
       status.textContent = "";
       previewStatus.textContent = "等待更新…";
       savePreferences();
@@ -205,35 +231,51 @@ ${number("页边距（mm）", "marginMM", 10, 24)}${number("谱面大小（%）"
     // waits behind one more button.
     const handoff = $("#print-handoff");
     let ready = null;
-    const forget = () => {
+    function forget() {
       ready = null;
       handoff.hidden = true;
-    };
+      for (const button of buttons) button.hidden = false;
+    }
     async function hand(file, pages, print) {
+      const epoch = revision;
       const outcome = await deliverFile(file);
-      if (!status.isConnected) return;
-      if (outcome === "needs-tap") {
+      if (!status.isConnected || revision !== epoch) return;
+      forget();
+      if (outcome === "needs-tap" || outcome === "cancelled") {
         ready = { file, pages, print };
+        const replace = print ? "print" : "pdf";
+        for (const button of buttons)
+          button.hidden = button.dataset.scoreOutput === replace;
         handoff.hidden = false;
         handoff.lastElementChild.textContent = print
-          ? "打开分享面板打印"
-          : "保存或发送 PDF";
-        status.textContent = `PDF 已生成，共 ${pages} 页。点下方按钮${print ? "，在分享面板里选择「打印」" : "保存到手机或发送"}。`;
+          ? "分享并打印"
+          : "分享 PDF";
+        status.textContent =
+          outcome === "cancelled"
+            ? "已取消分享，可以重试。"
+            : print
+              ? "PDF 已生成。请在分享面板中选择「打印」。"
+              : `已生成 ${pages} 页。点「分享 PDF」保存到文件或发送。`;
         return;
       }
-      forget();
       status.textContent =
-        outcome === "cancelled"
-          ? `PDF 已生成，共 ${pages} 页；已取消分享。`
-          : outcome === "shared"
-            ? `PDF 共 ${pages} 页，已交给系统分享面板${print ? "，可在其中选择「打印」" : ""}。`
-            : `PDF 已生成，共 ${pages} 页。`;
-      if (outcome === "cancelled") {
-        ready = { file, pages, print };
-        handoff.hidden = false;
-      }
+        outcome === "shared"
+          ? `PDF 共 ${pages} 页，已交给系统分享面板${print ? "，可在其中选择「打印」" : ""}。`
+          : `PDF 已生成，共 ${pages} 页。`;
     }
-    handoff.onclick = () => ready && hand(ready.file, ready.pages, ready.print);
+    handoff.onclick = async () => {
+      if (!ready || busy || handoff.disabled) return;
+      const current = ready;
+      handoff.disabled = true;
+      try {
+        await hand(current.file, current.pages, current.print);
+      } catch (error) {
+        if (status.isConnected && ready === current)
+          status.textContent = `分享失败，${error.message || "请重试。"}`;
+      } finally {
+        handoff.disabled = false;
+      }
+    };
     buttons.forEach(
       (button) =>
         (button.onclick = async () => {
@@ -297,9 +339,18 @@ ${number("页边距（mm）", "marginMM", 10, 24)}${number("谱面大小（%）"
     );
   }
   function openExport() {
+    const guitar = state.section === "guitar";
+    const pdfForms = [guitar ? "吉他六线谱" : "简谱、五线谱"];
+    if (originalNotation()) pdfForms.push("原图");
     modal(
-      "带走你的练习谱",
-      `<p class="form-note">导出当前调式与编配。MusicXML 可在 MuseScore 等软件继续编辑。</p><div class="export-options"><button data-format="xml">${icon("file-music")}<span>MusicXML<small>${state.section === "guitar" ? "吉他五线谱 · 实际音高" : "双手五线谱 · 可编辑"}</small></span>${icon("download")}</button><button data-format="midi">${icon("piano")}<span>MIDI<small>${state.section === "guitar" ? "吉他音轨 · 原谱速度" : "钢琴音轨 · 原谱速度"}</small></span>${icon("download")}</button><button data-format="json">${icon("book-open")}<span>琴伴乐谱 JSON<small>完整备份 · 可重新导入</small></span>${icon("download")}</button><button data-format="print">${icon("download")}<span>打印 / 保存 PDF<small>${state.section === "guitar" ? "A4 分页 · 吉他六线谱" : "A4 分页 · 五线谱 / 简谱 / 原谱"}</small></span>${icon("arrow-up-right")}</button></div>`,
+      "导出乐谱",
+      `<div class="export-options">
+        <button data-format="xml">${icon("file-music")}<span>MusicXML<small>${guitar ? "吉他五线谱，按实际音高导出" : "双手五线谱，可用 MuseScore 编辑"}</small></span>${icon("download")}</button>
+        <button data-format="midi">${icon("piano")}<span>MIDI<small>${guitar ? "吉他" : "钢琴"}音轨，保留原谱速度</small></span>${icon("download")}</button>
+        <button data-format="json">${icon("book-open")}<span>琴伴乐谱 JSON<small>保留乐谱数据，可重新导入琴伴</small></span>${icon("download")}</button>
+        <button data-format="print">${icon("printer")}<span>打印与保存 PDF<small>${pdfForms.join("、")}，按 A4 分页</small></span>${icon("arrow-up-right")}</button>
+      </div>`,
+      state.score.title,
     );
     // Exporters bring the MIDI and MusicXML libraries. Fetch them while the
     // dialog is read: a share sheet only opens shortly after the tap.

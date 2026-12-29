@@ -13,7 +13,7 @@ import {
   safeNext,
   CODE_LENGTH,
 } from "./sign-in.js";
-import { importScore } from "../../lib/importers.mjs";
+import { readDigitalScore } from "./digital-import.js";
 import { readScoreDocument } from "../../lib/score-document.ts";
 import { escapeHTML as esc } from "../html.js";
 import "./style.css";
@@ -490,7 +490,7 @@ function bindInvites() {
   });
 }
 function dashboard(s) {
-  return `<section class="account-card"><div class="account-row"><div><h1>我的私有曲库</h1><p>${esc(s.user.email)} · ${state.records.length} 首${state.trash ? "已回收" : ""}曲目</p></div><button data-logout>退出账号</button></div><div class="account-actions"><label class="account-file">导入数字乐谱<input data-digital type="file" accept=".json,.mid,.midi,.xml,.musicxml,.mxl" hidden></label><label class="account-file">保存原始图片<input data-images type="file" accept="image/png,image/jpeg,image/webp" multiple hidden></label><label class="account-file">保存原始 PDF<input data-pdf type="file" accept="application/pdf,.pdf" hidden></label><button data-export>下载完整备份</button><label class="account-file">恢复备份<input data-backup type="file" accept=".json" hidden></label><button data-local>选择导入本机曲库</button><button data-trash>${state.trash ? "返回曲库" : "回收站"}</button></div>${state.group ? `<p class="account-notice">原始资料已私有保存：${state.group.pages.length} 页，来源组 ${esc(state.group.sourceGroupId)}。本页面不调用识谱模型。</p>` : ""}${!state.records.length ? '<p class="account-empty">暂无曲目。</p>' : state.trash ? `<div class="account-list">${state.records.map((r) => `<article class="account-record"><div><strong>${esc(r.title)}</strong><small>修订 ${r.revision} · ${esc(new Date(r.updatedAt).toLocaleString())}</small></div><button data-restore="${esc(r.entryId)}">恢复</button></article>`).join("")}</div>` : shelf.markup(state.records, (r) => `${practiceLink(r)}<button data-history="${esc(r.entryId)}">历史</button><button data-delete="${esc(r.entryId)}">移到回收站</button>`)}${state.nextCursor ? "<button data-more-records>加载更多曲目</button>" : ""}</section>${inviteCard()}${state.pendingImages.length ? imageOrder() : ""}${sourceGroups()}${state.preview ? preview() : ""}${state.localRecords.length ? localSelection() : ""}${accountSecurity({ session: s, state, nativeSubscriptions: !!window.QinbanNative?.manageSubscriptions })}`;
+  return `<section class="account-card"><div class="account-row"><div><h1>我的私有曲库</h1><p>${esc(s.user.email)} · ${state.records.length} 首${state.trash ? "已回收" : ""}曲目</p></div><button data-logout>退出账号</button></div><div class="account-actions"><label class="account-file">导入数字乐谱<input data-digital type="file" accept=".json,.mid,.midi,.xml,.musicxml,.mxl" hidden></label><label class="account-file">保存原始图片<input data-images type="file" accept="image/png,image/jpeg,image/webp" multiple hidden></label><label class="account-file">保存原始 PDF<input data-pdf type="file" accept="application/pdf,.pdf" hidden></label><button data-export>下载完整备份</button><label class="account-file">恢复备份<input data-backup type="file" accept=".json" hidden></label><button data-local>选择导入本机曲库</button><button data-trash>${state.trash ? "返回曲库" : "回收站"}</button></div>${state.group ? `<p class="account-notice">原始资料已私有保存：${state.group.pages.length} 页，来源组 ${esc(state.group.sourceGroupId)}。本页面不调用识谱模型。</p>` : ""}${!state.records.length ? '<p class="account-empty">暂无曲目。</p>' : state.trash ? `<div class="account-list">${state.records.map((r) => `<article class="account-record"><div><strong>${esc(r.title)}</strong><small>修订 ${r.revision} · ${esc(new Date(r.updatedAt).toLocaleString())}</small></div><button data-restore="${esc(r.entryId)}">恢复</button></article>`).join("")}</div>` : shelf.markup(state.records, (r, name) => `${practiceLink(r, name)}<button data-history="${esc(r.entryId)}" aria-label="历史 ${esc(name)}">历史</button><button data-delete="${esc(r.entryId)}" aria-label="移到回收站 ${esc(name)}">移到回收站</button>`)}${state.nextCursor ? "<button data-more-records>加载更多曲目</button>" : ""}</section>${inviteCard()}${state.pendingImages.length ? imageOrder() : ""}${sourceGroups()}${state.preview ? preview() : ""}${state.localRecords.length ? localSelection() : ""}${accountSecurity({ session: s, state, nativeSubscriptions: !!window.QinbanNative?.manageSubscriptions })}`;
 }
 function imageOrder() {
   return `<section class="account-card"><h2>核对原图页序</h2><p>原文件保持不变。请按谱面顺序调整后保存。</p>${state.pendingImages.map((f, i) => `<div class="account-row"><span>第 ${i + 1} 页 · ${esc(f.name)} · ${(f.size / 1048576).toFixed(2)} MiB</span><div><button data-image-move="-1" data-index="${i}" ${i === 0 ? "disabled" : ""}>上移</button><button data-image-move="1" data-index="${i}" ${i === state.pendingImages.length - 1 ? "disabled" : ""}>下移</button></div></div>`).join("")}<button data-save-images>按此页序保存到账号</button><button data-cancel-images>取消</button></section>`;
@@ -561,11 +561,13 @@ function bind() {
   );
   $("[data-digital]")?.addEventListener("change", (e) => {
     const f = e.target.files[0];
+    const expectedEpoch = account.epoch;
     if (f)
       run(async () => {
-        const parsed = await importScore(f),
-          r = await account.upload(f, { purpose: "digital" });
+        const parsed = await readDigitalScore(f, account, expectedEpoch),
+          r = await account.upload(f, { purpose: "digital", expectedEpoch });
         await account.json("/library/entries", {
+          expectedEpoch,
           method: "POST",
           body: {
             expectedRevision: 0,
@@ -588,10 +590,12 @@ function bind() {
   });
   $("[data-pdf]")?.addEventListener("change", (e) => {
     const file = e.target.files[0];
+    const expectedEpoch = account.epoch;
     if (file)
       run(async () => {
-        const r = await account.upload(file);
+        const r = await account.upload(file, { expectedEpoch });
         state.group = await account.json("/source-groups", {
+          expectedEpoch,
           method: "POST",
           body: {
             kind: "pdf",
@@ -618,9 +622,10 @@ function bind() {
   });
   $("[data-save-images]")?.addEventListener("click", () =>
     run(async () => {
+      const expectedEpoch = account.epoch;
       const pages = [];
       for (const f of state.pendingImages) {
-        const r = await account.upload(f);
+        const r = await account.upload(f, { expectedEpoch });
         pages.push({
           ordinal: pages.length + 1,
           originalResourceId: r.resourceId,
@@ -628,6 +633,7 @@ function bind() {
         });
       }
       state.group = await account.json("/source-groups", {
+        expectedEpoch,
         method: "POST",
         body: { kind: "images", pages },
       });
@@ -671,10 +677,12 @@ function bind() {
   );
   $("[data-backup]")?.addEventListener("change", (e) => {
     const f = e.target.files[0];
+    const expectedEpoch = account.epoch;
     if (f)
       run(async () => {
-        const r = await account.upload(f, { purpose: "backup" });
+        const r = await account.upload(f, { purpose: "backup", expectedEpoch });
         state.preview = await account.json("/library/imports/preview", {
+          expectedEpoch,
           method: "POST",
           body: { uploadId: r.uploadId },
         });
@@ -730,10 +738,12 @@ function bind() {
     render();
   });
   $("[data-local-import]")?.addEventListener("click", () => {
+    const expectedEpoch = account.epoch;
     const ids = $$("[data-local-id]:checked").map((x) => x.dataset.localId);
     run(async () => {
       if (!ids.length) throw Error("请选择要上传的曲目。");
       const b = await account.json("/device-library/export", {
+          expectedEpoch,
           method: "POST",
           body: { ids },
         }),
@@ -741,9 +751,10 @@ function bind() {
           new File([JSON.stringify(b)], "device-library.json", {
             type: "application/json",
           }),
-          { purpose: "backup" },
+          { purpose: "backup", expectedEpoch },
         );
       state.preview = await account.json("/library/imports/preview", {
+        expectedEpoch,
         method: "POST",
         body: { uploadId: r.uploadId },
       });

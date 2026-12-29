@@ -1,5 +1,52 @@
 import { escapeHTML as esc } from "./html.js";
 
+// Imported takes often have identical titles. Keep those titles unchanged,
+// and distinguish takes with a local time and a fallback for identical timestamps.
+export function sameTitleLabels(rows, modified = (row) => row.updatedAt) {
+  const groups = new Map(),
+    labels = new Map();
+  for (const row of rows) {
+    const key = String(row.title || "")
+      .trim()
+      .normalize("NFKC")
+      .toLowerCase();
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  const year = new Date().getFullYear();
+  const pad = (n) => String(n).padStart(2, "0");
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const seen = new Map();
+    for (const [position, row] of group.entries()) {
+      const date = new Date(modified(row) || NaN);
+      const stamp = Number.isFinite(date.getTime())
+        ? [
+            (date.getFullYear() === year ? "" : date.getFullYear() + "/") +
+              (date.getMonth() + 1) +
+              "/" +
+              date.getDate(),
+            [date.getHours(), date.getMinutes(), date.getSeconds()]
+              .map(pad)
+              .join(":"),
+          ].join(" ")
+        : "";
+      if (!seen.has(stamp)) seen.set(stamp, []);
+      seen.get(stamp).push({ row, position });
+    }
+    for (const [stamp, matches] of seen)
+      matches.forEach(({ row, position }) =>
+        labels.set(
+          row,
+          stamp && matches.length === 1
+            ? stamp
+            : `${stamp ? stamp + " · " : ""}同名 ${position + 1}/${group.length}`,
+        ),
+      );
+  }
+  return labels;
+}
+
 const preference = "qinban-library-layout";
 const layouts = [
   ["grid", "网格"],
@@ -15,47 +62,66 @@ export function createScoreShelf() {
     /* Storage can be unavailable in private browsing. */
   }
 
-  function titleMarkup(id, title) {
+  function titleMarkup(id, title, href, name = title) {
     if (!draft || draft.id !== id)
-      return `<h3>${esc(title)}</h3><button class="shelf-rename" type="button" data-rename aria-label="重命名 ${esc(title)}">改名</button>`;
+      return `<h3>${href ? `<a href="${esc(href)}" aria-label="${esc(name)}">${esc(title)}</a>` : esc(title)}</h3><button class="shelf-rename" type="button" data-rename aria-label="改名 ${esc(name)}">改名</button>`;
     return `<form class="shelf-edit" novalidate>
       <input aria-label="新曲名" maxlength="200" autocomplete="off" value="${esc(draft.value)}" ${draft.busy ? "readonly" : ""}>
       <div><button type="submit" ${draft.busy ? "disabled" : ""}>${draft.busy ? "保存中…" : "保存"}</button><button type="button" data-cancel-rename ${draft.busy ? "disabled" : ""}>取消</button></div>
       <span role="alert">${esc(draft.error)}</span></form>`;
   }
 
-  function markup(records, actions) {
+  function frame(contents, search = "") {
+    const controls = `<div class="shelf-switch" role="group" aria-label="曲库显示方式">${layouts.map(([key, label]) => `<button type="button" data-layout-choice="${key}" aria-label="${label}" aria-pressed="${key === mode}"><span aria-hidden="true" class="shelf-glyph ${key}"></span>${label}</button>`).join("")}</div>`;
     return `<section class="score-shelf" data-shelf-mode="${mode}" aria-label="乐谱目录">
-      <div class="shelf-switch" role="group" aria-label="曲库显示方式">${layouts.map(([key, label]) => `<button type="button" data-layout-choice="${key}" aria-pressed="${key === mode}"><span aria-hidden="true" class="shelf-glyph ${key}"></span>${label}</button>`).join("")}</div>
-      <div class="shelf-items">${records
-        .map((r) => {
-          const music = r.music || {};
-          const details = [
-            music.composer,
-            r.instrument === "guitar" ? "吉他" : "钢琴",
-            music.tempo && music.tempo + " BPM",
-          ].filter(Boolean);
-          return `<article class="shelf-item" data-entry="${esc(r.entryId)}" data-card="${esc(r.documentId)}" data-title="${esc(r.title)}" data-revision="${esc(r.revision)}">
-          <div class="shelf-info"><div class="shelf-title">${titleMarkup(r.entryId, r.title)}</div><p>${details.map(esc).join(" · ")}</p></div>
-          <div class="shelf-foot"><small>修订 ${esc(r.revision)}${r.updatedAt ? " · " + esc(new Date(r.updatedAt).toLocaleDateString("zh-CN")) : ""}</small><div class="shelf-actions">${actions(r)}</div></div>
+      ${search ? `<div class="shelf-toolbar">${search}${controls}</div>` : controls}${contents}</section>`;
+  }
+  function items(records, actions, { preview, cover } = {}) {
+    const labels = sameTitleLabels(records);
+    return `<div class="shelf-items">${records
+      .map((r) => {
+        const music = r.music || {};
+        const take = labels.get(r);
+        const name = take ? r.title.trim() + "，" + take : r.title;
+        const date =
+          take ||
+          (r.updatedAt
+            ? new Date(r.updatedAt).toLocaleDateString("zh-CN")
+            : "");
+        const details = [
+          music.composer === "未知" ? "" : music.composer,
+          r.instrument === "guitar" ? "吉他" : "钢琴",
+          Array.isArray(music.timeSignature) && music.timeSignature.join("/"),
+          music.tempo && music.tempo + " BPM",
+        ].filter(Boolean);
+        const href = actions === practiceLink ? practiceURL(r.entryId) : "";
+        return `<article class="shelf-item" data-entry="${esc(r.entryId)}" data-card="${esc(r.documentId)}" data-title="${esc(r.title)}" data-revision="${esc(r.revision)}" data-practice-href="${esc(href)}" data-song="${esc(name)}">
+          <div class="shelf-info">${cover?.(r, name) || ""}<div class="shelf-title">${titleMarkup(r.entryId, r.title, href, name)}</div><p>${details.map(esc).join(" · ")}</p></div>
+          <div class="shelf-foot"><small>修订 ${esc(r.revision)}${date ? " · " + esc(date) : ""}</small><div class="shelf-actions">${actions(r, name)}${preview?.(r, name) || ""}</div></div>
         </article>`;
-        })
-        .join("")}</div></section>`;
+      })
+      .join("")}</div>`;
+  }
+  function markup(records, actions, options) {
+    return frame(items(records, actions, options));
   }
 
-  function bind(root, save, saved) {
+  function bind(root, save, saved, { onEditing = () => {} } = {}) {
     const shelf = root?.querySelector(".score-shelf");
     if (!shelf) return;
     function paint(row) {
       row.querySelector(".shelf-title").innerHTML = titleMarkup(
         row.dataset.entry,
         row.dataset.title,
+        row.dataset.practiceHref,
+        row.dataset.song,
       );
     }
     function cancel(row) {
       draft = null;
       paint(row);
       row.querySelector("[data-rename]").focus();
+      onEditing(false);
     }
     shelf.onclick = (event) => {
       const button = event.target.closest("button");
@@ -86,6 +152,7 @@ export function createScoreShelf() {
       };
       if (previous && previous !== row) paint(previous);
       paint(row);
+      onEditing(true);
       const input = row.querySelector("input");
       input.focus();
       input.select();
@@ -147,6 +214,7 @@ export function createScoreShelf() {
         );
         if (draft !== active) return;
         draft = null;
+        onEditing(false);
         saved(result);
         const next = [...root.querySelectorAll(".shelf-item")].find(
           (item) => item.dataset.entry === active.id,
@@ -168,6 +236,8 @@ export function createScoreShelf() {
   }
   return {
     markup,
+    frame,
+    items,
     bind,
     reset() {
       draft = null;
@@ -175,5 +245,7 @@ export function createScoreShelf() {
   };
 }
 
-export const practiceLink = (r) =>
-  `<a class="shelf-primary" href="/practice.html?entry=${encodeURIComponent(r.entryId)}">打开练习</a>`;
+export const practiceURL = (entryId) =>
+  `/practice.html?entry=${encodeURIComponent(entryId)}`;
+export const practiceLink = (r, name = r.title) =>
+  `<a class="shelf-primary" href="${practiceURL(r.entryId)}" aria-label="打开练习 ${esc(name)}">打开练习</a>`;

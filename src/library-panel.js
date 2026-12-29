@@ -3,7 +3,7 @@ import { scoreSection, sectionKey } from "../lib/instrument-sections.mjs";
 import { guitarStarterScore } from "../lib/guitar.mjs";
 import { $, $$, esc, icon } from "./ui.js";
 import { assetURL } from "../lib/asset-url.mjs";
-import { tonalityLabel } from "../lib/score-arrangement.mjs";
+import { deviceScoreCards, createLibraryPreview } from "./device-library.js";
 import { scoreLevelLabel } from "../lib/library-search.mjs";
 import { createSearchDiscovery } from "./search-discovery.js";
 
@@ -25,11 +25,12 @@ export function createLibraryPanel({
   modal,
   openOnlineSearch,
   onLoadingChange = () => {},
+  cancelOpen = () => {},
 }) {
   const shelf = createScoreShelf();
   const HOSTED = capabilities.mode === "hosted";
-  const STATIC_SITE = capabilities.mode !== "local",
-    library = [starterScore];
+  const STATIC_SITE = capabilities.mode !== "local";
+  const preview = createLibraryPreview({ client, state, toast, cancelOpen });
   const discovery = createSearchDiscovery({
     state,
     capabilities,
@@ -75,10 +76,29 @@ export function createLibraryPanel({
     (state.view === "search" && state.searchScope !== "online") ||
     (state.view === "library" && state.libraryTab === "cloud");
   const isLibraryLoading = () =>
-    Boolean(librarySync && isLocalView()) || (cloudLoading && isCloudView());
+    Boolean(
+      librarySync && isLocalView() && (HOSTED || !availableScores().length),
+    ) ||
+    (cloudLoading && isCloudView());
+
+  // A catalogue with usable local copies stays interactive during refresh.
+  // Repainting an unchanged copy would interrupt its preview and search field.
+  const visibleVersion = () =>
+    JSON.stringify([
+      client.records?.map(({ id, revision, updatedAt }) => [
+        id,
+        revision,
+        updatedAt,
+      ]),
+      client.warnings,
+    ]);
 
   function syncLocalLibrary() {
     if (librarySync) return librarySync;
+    const previous =
+      !HOSTED && !localError && isLocalView() && availableScores().length
+        ? visibleVersion()
+        : null;
     localError = "";
     librarySync = Promise.resolve().then(async () => {
       try {
@@ -100,6 +120,7 @@ export function createLibraryPanel({
         librarySync = null;
         if (
           isLocalView() &&
+          (localError || previous !== visibleVersion()) &&
           !$("#modal-root")?.childElementCount &&
           !$(".shelf-edit")
         ) {
@@ -164,13 +185,19 @@ export function createLibraryPanel({
     if (state.view === "search" || state.libraryTab === "cloud")
       return discovery.view();
     const scores = availableScores();
-    return `<section class="content-page"><div class="page-heading"><div><span class="eyebrow">YOUR MUSIC LIBRARY</span><h1>${state.section === "guitar" ? "吉他" : "钢琴"}${HOSTED ? "账号曲库" : "本地曲库"}</h1><p>${HOSTED ? "乐谱私有保存到当前账号，回收站和历史可在账号页面管理。" : "下载和导入的曲谱按乐器分区保存，可随时删除。"}</p></div><button class="button primary" data-nav="search">${icon("search")}搜索乐谱</button></div>
-      <div class="library-backup-actions"><button class="button secondary" data-library-backup>备份完整曲库</button><button class="button secondary" data-library-restore>恢复曲库</button></div>
-      <button class="continue-practice" data-nav="practice"><span class="continue-icon">${icon("file-music")}</span><span><small>继续练习</small><strong>${esc(state.score.title)}</strong><span>${esc(state.score.composer || "练习曲")} · ${state.tempo} BPM</span></span><span class="continue-play">${icon("play")}</span></button>
+    const hasPractice =
+      state.score.id !== starterScore.id &&
+      state.score.id !== guitarStarterScore.id;
+    return `<section class="content-page device-library">
+      <div class="device-header">
+      <div><h1>我的曲库</h1><p>${state.section === "guitar" ? "吉他" : "钢琴"} · ${HOSTED ? "当前账号" : STATIC_SITE ? "此浏览器" : "本机"} · ${scores.length} 份乐谱</p></div>
+      <button class="button primary" data-nav="search">${icon("search")}找乐谱</button></div>
+      ${hasPractice ? `<button class="device-continue" data-nav="practice"><span>${icon("piano")}</span><span><small>继续练习</small><strong>${esc(state.score.title)}</strong></span>${icon("chevron-right")}</button>` : ""}
       ${state.section === "guitar" ? `<div class="cloud-library-tabs"><button class="button secondary" data-guitar-example>${icon("guitar")}打开吉他示例</button><button class="button secondary" data-upload>导入吉他谱</button></div>` : ""}
       ${localError ? `<div class="cloud-library-error" role="alert">${esc(localError)} <button class="button quiet" data-library-retry>重新加载</button></div>` : ""}
       ${client.warnings.length ? `<p class="cloud-library-error" role="alert">${client.warnings.map(esc).join(" ")}</p>` : ""}
-      <div class="library-filter search-input">${icon("search")}<input id="library-query" aria-label="搜索曲库" placeholder="搜索歌名、作曲家…"><span>${scores.length} 份乐谱</span></div>${
+      <div class="device-search">${icon("search")}<input type="search" id="library-query" aria-label="搜索曲库" placeholder="搜索曲名、作曲家" maxlength="100"></div>
+      <p data-filter-empty role="status" hidden>没有找到匹配的乐谱，试试其他关键词。</p>${
         HOSTED
           ? shelf.markup(
               client.records
@@ -186,12 +213,15 @@ export function createLibraryPanel({
                   instrument: (r.summary || r.score).instrument,
                   music: r.summary || r.score,
                 })),
-              (r) =>
-                `<button class="shelf-primary" data-open="${esc(r.documentId)}">打开练习</button><button data-revisions="${esc(r.documentId)}">历史</button><button data-delete="${esc(r.documentId)}">移到回收站</button>`,
+              (r, name) =>
+                `<button class="shelf-primary" data-open="${esc(r.documentId)}" aria-label="打开练习 ${esc(name)}">打开练习</button><a href="/account.html">历史</a><button data-delete="${esc(r.documentId)}" aria-label="移到回收站 ${esc(name)}">移到回收站</button>`,
             )
-          : `<div class="library-grid" id="library-grid">${scoreCards(scores)}</div>`
+          : `<div class="device-list" id="library-grid">${deviceScoreCards(scores, { keyName, publish: capabilities.publish, busy: state.cloudBusy, records: client.records })}</div>`
       }
-      ${!scores.length && !localError && !librarySync ? '<p class="cloud-library-empty">这里还没有乐谱。点击「搜索乐谱」下载，或导入自己的乐谱。</p>' : ""}</section>`;
+      ${!scores.length && !localError && !librarySync ? '<p class="cloud-library-empty">还没有保存的乐谱。</p>' : ""}
+      <div class="device-maintenance">
+        ${HOSTED ? '<a href="/account.html">管理备份与回收站</a>' : `<button type="button" data-library-backup>${icon("download")}备份曲库</button><button type="button" data-library-restore>${icon("upload")}恢复曲库</button>`}
+      </div></section>`;
   }
   function cloudRows(scores) {
     const localIds = new Set(availableScores().map((s) => s.id));
@@ -213,37 +243,6 @@ export function createLibraryPanel({
       .join("");
   }
 
-  // A piano-roll sketch of the opening bars gives each card a recognisable shape.
-  function noteSketch(score) {
-    const span = Math.min(score.durationBeats || 16, 16);
-    const notes = (score.notes || score.preview || [])
-      .filter((n) => n.beat < span)
-      .slice(0, 240);
-    if (!notes.length) return "";
-    const pitches = notes.map((n) => n.midi),
-      low = Math.min(...pitches) - 1,
-      range = Math.max(...pitches) + 1 - low;
-    const bars = notes
-      .map((n) => {
-        const x = (n.beat / span) * 100,
-          w = Math.max(
-            0.8,
-            (Math.min(n.duration, span - n.beat) / span) * 100 - 0.4,
-          ),
-          y = (1 - (n.midi - low) / range) * 40;
-        return `<rect class="${n.hand === "left" ? "left" : "right"}" x="${x.toFixed(2)}" y="${(y - 0.9).toFixed(2)}" width="${w.toFixed(2)}" height="1.8" rx="0.6"/>`;
-      })
-      .join("");
-    return `<svg class="card-sketch" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${bars}</svg>`;
-  }
-  function scoreCards(scores) {
-    return scores
-      .map(
-        (s, i) =>
-          `<article class="score-card" data-card="${esc(s.id)}"><div class="card-art tone-${i % 4}">${noteSketch(s) || `<span class="card-note">${["𝄞", "♫", "♩", "♬"][i % 4]}</span>`}<span class="card-type">${HOSTED ? "私有曲谱 · 请核对原谱" : s.source?.kind === "full-score-agent-approved" ? "已审核 · AI逐谱校对" : s.source?.kind === "full-score-model-reviewed" ? "AI全谱校对版 · 待人工确认" : s.source?.reviewRequired || s.source?.kind === "full-score-ai-draft" ? "数字谱 · 待校对" : s.source?.kind === "full-pdf-reviewed" ? "完整PDF钢琴谱" : s.source?.kind === "pdf-transcription-checked" ? "7页完整钢琴谱" : library.some((x) => x.id === s.id) ? "精选练习曲" : "我的乐谱"}</span><button data-open="${esc(s.id)}" class="card-play" aria-label="打开 ${esc(s.title)}">${icon("play")}</button></div><div class="card-info"><h3>${esc(s.title)}</h3><p>${esc(s.composer || (state.section === "guitar" ? "吉他练习曲" : "钢琴练习曲"))}</p>${s.timeSignature ? `<div class="card-details"><span>${s.mode ? esc(tonalityLabel(s)) : keyName(s.keySignature) + " 调"} · ${s.timeSignature.join("/")}</span><span>${s.tempo} BPM</span></div>` : ""}</div>${capabilities.publish ? `<button class="button quiet cloud-upload" data-cloud-upload="${esc(s.id)}" ${state.cloudBusy ? "disabled" : ""}>上传云端</button>` : ""}<button class="button quiet" data-revisions="${esc(s.id)}">修订历史</button><button class="button quiet cloud-delete-local" data-delete="${esc(s.id)}" aria-label="${HOSTED ? "移到回收站" : "本地删除"} ${esc(s.title)}" title="${HOSTED ? "30 天内可在账号页面恢复" : "仅删除本地副本"}">${icon("trash-2")}${HOSTED ? "移到回收站" : "删除本地"}</button></article>`,
-      )
-      .join("");
-  }
   function bindLibrary() {
     if (HOSTED && isLocalView())
       shelf.bind($("#app"), client.renameEntry, (result) => {
@@ -274,7 +273,10 @@ export function createLibraryPanel({
     );
     $$("[data-open]").forEach(
       (button) =>
-        (button.onclick = () => openLibraryScore(button.dataset.open)),
+        (button.onclick = () => {
+          preview.stop();
+          return openLibraryScore(button.dataset.open);
+        }),
     );
     $$("[data-library-tab]").forEach(
       (b) =>
@@ -421,10 +423,6 @@ export function createLibraryPanel({
         }),
     );
     $("[data-library-restore]")?.addEventListener("click", () => {
-      if (HOSTED) {
-        location.href = "/account.html";
-        return;
-      }
       const input = document.createElement("input");
       input.type = "file";
       input.accept = ".json";
@@ -448,10 +446,7 @@ export function createLibraryPanel({
     $$("[data-revisions]").forEach(
       (button) =>
         (button.onclick = async () => {
-          if (HOSTED) {
-            location.href = "/account.html";
-            return;
-          }
+          preview.stop();
           button.disabled = true;
           try {
             const history = await client.revisions(button.dataset.revisions);
@@ -494,16 +489,25 @@ export function createLibraryPanel({
       discovery.bind();
       return;
     }
+    preview.bind();
     $("#library-query").oninput = (e) => {
-      const query = e.target.value.toLowerCase();
-      $$("[data-card]").forEach(
-        (card) =>
-          (card.hidden = !card.textContent.toLowerCase().includes(query)),
-      );
+      const query = e.target.value.trim().toLowerCase();
+      preview.stop();
+      let found = 0;
+      for (const card of $$("[data-card]")) {
+        const title =
+          card.dataset.match || card.dataset.title || card.textContent;
+        const details = card.querySelector(".shelf-info p")?.textContent || "";
+        card.hidden = !(title + " " + details).toLowerCase().includes(query);
+        if (!card.hidden) found++;
+      }
+      $("[data-filter-empty]").hidden =
+        found > 0 || !query || !availableScores().length;
     };
   }
   return {
     resetShelf: shelf.reset,
+    stopLibraryPreview: preview.stop,
     libraryView,
     bindLibrary,
     availableScores,

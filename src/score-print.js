@@ -152,7 +152,7 @@ export async function layoutScorePages(
     ? `${score.timeSignature.join("/")} · ♩ = ${score.tempo} · ${{ staff: "五线谱", numbered: "简谱", source: "原图参考", tab: "吉他六线谱 · 自动建议指法" }[mode]}`
     : "";
   const provenance = [
-    /待校对|待人工确认|待核/.test(score.source?.label || "")
+    /待校对|需校对|待人工确认|待核/.test(score.source?.label || "")
       ? ""
       : score.source?.label,
     score.source?.license,

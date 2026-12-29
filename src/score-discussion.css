@@ -1,0 +1,191 @@
+.discussion-sheet {
+  margin: auto;
+  padding: 0;
+  width: min(490px, calc(100vw - 32px));
+  max-width: 100%;
+  max-height: 90vh;
+  max-height: 90dvh;
+  border: none;
+  border-radius: 22px;
+  background: var(--paper);
+  color: var(--text);
+  box-shadow: 0 20px 80px #0a261d30;
+  text-align: left;
+  font: 15px/1.55 var(--font-ui);
+  overscroll-behavior: contain;
+}
+.discussion-sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+.discussion-sheet::backdrop {
+  background: rgba(14, 32, 25, 0.36);
+  backdrop-filter: blur(3px);
+}
+body:has(.discussion-sheet[open]) {
+  overflow: hidden;
+}
+.discussion-sheet * {
+  box-sizing: border-box;
+}
+.discussion-sheet [hidden] {
+  display: none !important;
+}
+.discussion-sheet :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  border: none;
+  background: none;
+  color: var(--accent);
+  text-decoration: none;
+  cursor: pointer;
+  padding: 0 8px;
+  font: 500 14px var(--font-ui);
+}
+.discussion-sheet :focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+.discussion-sheet header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 18px 12px 16px 22px;
+  border-bottom: 1px solid var(--border);
+}
+.discussion-sheet header div {
+  flex: 1;
+  min-width: 0;
+}
+.discussion-sheet h2 {
+  font: 650 20px/1.4 var(--font-ui);
+  margin: 0;
+  outline: none;
+}
+.discussion-sheet p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.discussion-sheet header p {
+  color: var(--text-2);
+  font-size: 14px;
+  margin-top: 3px;
+}
+.discussion-sheet svg {
+  width: 20px;
+  height: 20px;
+}
+.discussion-scroll {
+  height: 38vh;
+  min-height: 100px;
+  flex: auto;
+  overflow: auto;
+  padding: 0 22px;
+  overscroll-behavior: contain;
+}
+.discussion-empty {
+  padding: 60px 0;
+  text-align: center;
+  color: var(--text-2);
+}
+.discussion-empty svg {
+  width: 32px;
+  height: 32px;
+  margin-bottom: 9px;
+}
+.discussion-sheet article {
+  padding: 14px 0 2px;
+  border-bottom: 1px solid var(--border);
+}
+.discussion-sheet article:last-child {
+  border-bottom: none;
+}
+.discussion-sheet article > p {
+  margin-top: 5px;
+}
+.discussion-author,
+.discussion-tools,
+.discussion-sheet form > div,
+.discussion-confirm > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.discussion-tools,
+.discussion-confirm > div {
+  justify-content: flex-end;
+}
+.discussion-tools small {
+  margin-right: auto;
+}
+.discussion-tools button,
+.discussion-tools a,
+.discussion-sheet small,
+.discussion-sheet time {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.discussion-hint:not(:empty),
+.discussion-confirm {
+  padding: 10px 22px;
+  background: var(--surface-2);
+  color: var(--accent);
+  font-size: 14px;
+}
+.discussion-sheet form,
+.discussion-sheet footer {
+  padding: 14px 22px 0;
+  border-top: 1px solid var(--border);
+}
+.discussion-sheet footer {
+  display: flex;
+  justify-content: center;
+  padding-top: 6px;
+}
+.discussion-sheet textarea,
+.discussion-sheet select {
+  width: 100%;
+  border: 1px solid var(--border-strong);
+  font: 16px/1.5 var(--font-ui);
+  padding: 11px 12px;
+  border-radius: 12px;
+  resize: vertical;
+  color: var(--text);
+  background: var(--surface-1);
+}
+.discussion-sheet form > div,
+.discussion-confirm > div,
+.discussion-confirm select {
+  margin-top: 7px;
+}
+.discussion-sheet .primary {
+  border-radius: 22px;
+  background: var(--accent);
+  color: var(--on-accent);
+  padding-inline: 22px;
+  flex: none;
+}
+.discussion-sheet .discussion-support {
+  font-size: 13px;
+  color: var(--text-2);
+  align-self: center;
+}
+@media (max-width: 600px) {
+  .discussion-sheet {
+    width: 100%;
+    margin: auto 0 var(--discussion-lift, 0);
+    border-radius: 22px 22px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    max-height: min(90dvh, calc(var(--discussion-height, 100dvh) - 12px));
+  }
+  .discussion-scroll {
+    height: 40dvh;
+    min-height: 60px;
+  }
+}

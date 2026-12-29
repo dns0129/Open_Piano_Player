@@ -162,7 +162,7 @@ test("a hosted practice link opens only the selected document and skips the orig
     revision: 1,
   }));
   const score = { ...starterScore, id: "d2", title: records[1].title };
-  const { doc, requests, startup } = await boot(t, {
+  const { w, doc, requests, startup } = await boot(t, {
     hosted: true,
     url: "http://localhost/practice.html?entry=e2",
     fetchResponse(path) {
@@ -190,6 +190,15 @@ test("a hosted practice link opens only the selected document and skips the orig
   );
   assert.equal(requests.includes("/api/v1/library/entries/e1"), false);
   assert.equal(requests.includes("/api/v1/resources/pdf"), false);
+  assert.equal(
+    requests.some((p) => p.startsWith("/api/v1/library/entries?")),
+    false,
+  );
+  doc.querySelector('.mobile-nav [data-nav="audio"]').click();
+  assert.equal(w.location.search, "?view=audio");
+  doc.querySelector('.mobile-nav [data-nav="practice"]').click();
+  assert.equal(w.location.search, "?entry=e2");
+  assert.equal(doc.querySelector(".practice-current").textContent, "私有曲2");
 });
 
 test("a delayed first hosted sign-in preserves the user's navigation", async (t) => {
@@ -308,5 +317,123 @@ test("a deferred local guitar selection keeps the current view and cannot replac
   assert.equal(
     w.localStorage.getItem("qinban-active-score-guitar"),
     JSON.stringify(score.id),
+  );
+});
+test("switching accounts during a digital import discards the file before staging and practice", async (t) => {
+  let owner = "first",
+    channel;
+  const { w, doc, startup, requests } = await boot(t, {
+    hosted: true,
+    beforeStart(win) {
+      win.BroadcastChannel = class {
+        constructor() {
+          channel = this;
+        }
+      };
+    },
+    fetchResponse(path) {
+      if (path === "/api/v1/session")
+        return Response.json({
+          user: { id: owner, state: "active" },
+          sessionId: owner,
+        });
+    },
+  });
+  await startup;
+  const read = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  const input = doc.querySelector("#file-input");
+  const file = new w.File([musicxml], "private.musicxml");
+  file.arrayBuffer = () => {
+    read.resolve();
+    return release.promise;
+  };
+  Object.defineProperty(input, "files", { value: [file] });
+  const result = input.onchange({ target: input });
+  await read.promise;
+  owner = "second";
+  channel.onmessage();
+  await until(
+    () => requests.filter((p) => p === "/api/v1/session").length >= 2,
+    "刷新新账号",
+  );
+  release.resolve(new TextEncoder().encode(musicxml).buffer);
+  await result;
+  assert.equal(
+    requests.some((p) => /^\/api\/v1\/(uploads|library)/.test(p)),
+    false,
+  );
+  assert.doesNotMatch(doc.body.textContent, /流程测试曲/);
+});
+
+test("a visitor can open a digital score without uploading the original or writing a private entry", async (t) => {
+  const { w, doc, startup, requests } = await boot(t, {
+    hosted: true,
+    fetchResponse: (path) =>
+      path === "/api/v1/session" ? Response.json({}, { status: 401 }) : null,
+  });
+  await startup;
+  const input = doc.querySelector("#file-input");
+  Object.defineProperty(input, "files", {
+    value: [new w.File([musicxml], "test.musicxml")],
+  });
+  await input.onchange({ target: input });
+  assert.equal(
+    doc.querySelector(".practice-current").textContent,
+    "流程测试曲",
+  );
+  assert.equal(
+    requests.some((p) => /^\/api\/v1\/(uploads|library)/.test(p)),
+    false,
+  );
+});
+test("opening a saved score from audio updates the reload target, while filtering cannot match control labels", async (t) => {
+  const { starterScore } = await import("../lib/starter-score.mjs");
+  const score = {
+    ...starterScore,
+    id: "local-reload",
+    title: "课堂练习 · 双手",
+    source: { kind: "audio-transcription" },
+  };
+  const { w, doc, startup } = await boot(t, {
+    url: "http://localhost/?view=audio",
+    fetchResponse(path) {
+      if (path === "/api/library")
+        return Response.json({
+          records: [{ id: score.id, revision: 2, score }],
+        });
+    },
+  });
+  await startup;
+  doc.querySelector('.mobile-nav [data-nav="library"]').click();
+  await until(() => !doc.querySelector("#app").inert, "等待曲库刷新");
+  assert.equal(w.location.search, "?view=library");
+  const input = doc.querySelector("#library-query");
+  const row = doc.querySelector("[data-card]");
+  assert.equal(
+    row.querySelector("[data-library-listen]").getAttribute("aria-label"),
+    "试听" + score.title,
+  );
+  for (const [query, hidden] of [
+    ["修订历史", true],
+    ["课堂", false],
+    ["", false],
+  ]) {
+    input.value = query;
+    input.dispatchEvent(new w.Event("input"));
+    assert.equal(row.hidden, hidden);
+    assert.equal(doc.querySelector("[data-filter-empty]").hidden, !hidden);
+  }
+  row.querySelector(".device-open").click();
+  assert.equal(w.location.search, "?view=practice");
+  assert.equal(
+    JSON.parse(w.localStorage.getItem("qinban-active-score")),
+    score.id,
+  );
+  assert.equal(doc.querySelector(".practice-current").textContent, score.title);
+  assert.equal(
+    w.history.length,
+    1,
+    "switching tabs must not accumulate stale entries",
   );
 });

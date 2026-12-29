@@ -383,3 +383,57 @@ test("repairs completed legacy migrations using their backup and leaves deleted 
     [current.id],
   );
 });
+test("new audio drafts skip an absent record lookup while atomically refusing conflicting creates", async (t) => {
+  const browser = createBrowserLibrary({
+    name: "transcription-" + crypto.randomUUID(),
+    indexedDB,
+  });
+  t.after(() => browser.close());
+  let reads = 0;
+  const adapter = {
+    ...browser,
+    async get(id) {
+      reads++;
+      return browser.get(id);
+    },
+  };
+  const first = createUnifiedLibrary({
+    adapter,
+    storage: null,
+    migrateLegacy: false,
+  });
+  const second = createUnifiedLibrary({
+    adapter,
+    storage: null,
+    migrateLegacy: false,
+  });
+  await Promise.all([first.initialize(), second.initialize()]);
+  const score = {
+    ...input().score,
+    source: { kind: "audio-transcription" },
+    title: "第一份",
+  };
+  await first.save(score, { expectedRevision: 0 });
+  await assert.rejects(
+    second.save({ ...score, title: "第二份" }, { expectedRevision: 0 }),
+    { code: "REVISION_CONFLICT" },
+  );
+  assert.equal(reads, 0);
+  assert.equal((await browser.get(score.id)).score.title, "第一份");
+});
+
+test("a slow catalogue refresh cannot replace a newer snapshot", async () => {
+  const requests = [];
+  const library = createUnifiedLibrary({
+    adapter: { list: () => new Promise((resolve) => requests.push(resolve)) },
+    storage: null,
+    migrateLegacy: false,
+  });
+  const first = library.refresh(),
+    second = library.refresh();
+  requests[1]({ records: [{ id: "current", revision: 2 }] });
+  await second;
+  requests[0]({ records: [{ id: "old", revision: 1 }] });
+  await first;
+  assert.deepEqual(library.records, [{ id: "current", revision: 2 }]);
+});

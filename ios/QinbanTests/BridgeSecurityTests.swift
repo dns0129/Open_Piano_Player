@@ -2,6 +2,19 @@ import XCTest
 @testable import Qinban
 
 final class BridgeSecurityTests: XCTestCase {
+    @MainActor
+    func testPageDialogsFinishExactlyOnceAndDiscardLateAnswers() async {
+        var replies: [String?] = []
+        let dialog = PageDialog("确认离开吗？") { replies.append($0) }
+        dialog.answer(nil)
+        dialog.answer("late")
+        XCTAssertEqual(replies, [nil])
+        let prompt = PageDialog("输入修订编号", allowsInput: true) { replies.append($0) }
+        prompt.answer("12")
+        prompt.answer(nil)
+        XCTAssertEqual(replies, [nil, "12"])
+    }
+
     private let products = [
         "light": "test.qinban.light",
         "standard": "test.qinban.standard",

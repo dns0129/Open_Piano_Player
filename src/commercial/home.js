@@ -4,149 +4,327 @@ import {
   esc,
   date,
   stateLabels,
-  layout,
   createPage,
   currentSignInHref,
 } from "./shared.js";
+import { signInHref } from "../accounts/sign-in.js";
+import { mountDiscovery } from "../discovery.js";
+import { showScoreDiscussion } from "../score-discussion.js";
+
+const root = document.querySelector("#commercial-app");
 const shelf = createScoreShelf();
-const root = document.querySelector("#commercial-app"),
-  state = {
-    records: [],
-    jobs: [],
-    feedback: [],
-    quota: null,
-    info: null,
-    query: "",
-    error: "",
-    message: "",
-    busy: false,
-    nextCursor: null,
-    feedbackDraft: { category: "recognition", message: "" },
-  };
-const page = createPage(() => {
-    shelf.reset();
-    state.query = "";
-    state.nextCursor = null;
-    state.records = [];
-    state.jobs = [];
-    state.feedback = [];
-    state.quota = null;
-    state.feedbackDraft = { category: "recognition", message: "" };
-    render();
-  }),
-  { client } = page;
-const $ = (selector) => root.querySelector(selector);
-async function run(fn) {
-  if (state.busy) return;
-  state.busy = true;
-  state.error = "";
+let personal,
+  home,
+  query = "",
+  version = 0,
+  pending,
+  searchTimer,
+  loadingSession = true;
+let records = [],
+  nextCursor,
+  policy,
+  loading = false,
+  listError = "",
+  auxiliary = false,
+  deferredPaint = false;
+const { client } = createPage(() => {
+  version++;
+  pending?.abort();
+  clearTimeout(searchTimer);
+  shelf.reset();
+  query = "";
+  records = [];
+  nextCursor = null;
+  listError = "";
+  loading = false;
+  auxiliary = false;
+  deferredPaint = false;
+  loadingSession = false;
+  home?.updateIdentity();
   render();
+  home?.showPane();
+  showAuxiliary();
+});
+const $ = (s) => personal.querySelector(s);
+home = mountDiscovery(root, {
+  client,
+  signIn: currentSignInHref,
+  privateArea: (el) => {
+    personal = el;
+  },
+  privateRecord: (entryId) => records.find((r) => r.entryId === entryId),
+  showComments: (item, trigger) =>
+    showScoreDiscussion({ client, item, trigger }),
+});
+const support =
+  () => `<section id="support" class="commerce-section commerce-card">
+  <h2>帮助与反馈</h2>
+  <p data-support-contact ${policy?.supportContact ? "" : "hidden"}>${policy?.supportContact ? "联系方式　" + esc(policy.supportContact) : ""}</p>
+  <details><summary>如何核对音频转谱？</summary><p>先对照原音试听，再调整速度、拍号或每拍的节奏划分。录音里的踏板延音、混响和人声可能影响识别。</p></details>
+  <details><summary>怎样保存和找回乐谱？</summary><p>在「账号与资料」中能下载备份、恢复历史版本或从回收站找回曲目。登录不会自动上传设备上的文件。</p></details>
+  <details><summary>如何查看图片识谱进度？</summary><p>已提交的图片识谱任务会在服务器继续处理。在图片识谱页可查看结果或仅重试未完成的部分。对结果有疑问，可在这里提交反馈。</p></details>
+  ${
+    client.session
+      ? `<form data-feedback>
+  <label>问题类别<select name="category"><option value="recognition">识谱结果</option><option value="practice">练习体验</option><option value="account">账号与曲库</option><option value="other">其他</option></select></label>
+  <label>问题描述<textarea name="message" maxlength="4000" required placeholder="请说明出现问题的步骤，不要填写密码或验证码"></textarea></label>
+  <button type="submit" class="primary">提交反馈</button><div role="status"></div></form><div data-history></div>`
+      : `<a class="commerce-button" href="${esc(signInHref("/#support"))}">登录后提交反馈</a>`
+  }
+</section>`;
+function render() {
+  if (!personal) return;
+  personal.classList.add("commerce-shell", "private-area");
+  if (loadingSession && !client.session) {
+    personal.innerHTML = '<p role="status">正在确认登录状态…</p>';
+    return;
+  }
+  personal.innerHTML = client.session
+    ? `<header class="private-head">
+    <div><h1>我的曲库</h1><p>${esc(client.session.user.email)}</p></div>
+    <div class="commerce-actions"><a class="commerce-button primary" href="/account.html">导入与管理</a>
+     <a class="commerce-button" href="/recognition.html">图片识谱</a>${client.session.user.role === "operator" ? '<a class="commerce-button" href="/operations.html">运营管理</a>' : ""}
+    </div></header>
+    ${shelf.frame("<div data-library></div>", `<label class="private-query"><input type="search" id="score-search" aria-label="搜索我的曲库" placeholder="搜索我的曲库" value="${esc(query)}" maxlength="100"></label>`)}
+    <div data-recent-jobs></div>${support()}`
+    : `<div class="commerce-card commerce-empty"><h1>我的曲库</h1><p>登录后就能在不同设备上打开保存的私人乐谱。</p><div class="commerce-actions"><a class="commerce-button primary" href="${esc(signInHref("/#library"))}">登录</a><a class="commerce-button" href="${esc(signInHref("/#library", { mode: "register" }))}">注册账号</a><a class="commerce-button" href="/">浏览公开乐谱</a></div></div>${support()}`;
+  if (!client.session) return;
+  paintLibrary();
+  const search = $("#score-search");
+  shelf.bind(
+    personal,
+    client.renameEntry,
+    (result) => {
+      Object.assign(
+        records.find((r) => r.entryId === result.entryId) || {},
+        result,
+      );
+      home.notice("曲名已保存");
+      paintLibrary(true);
+      if (query.trim()) void loadList();
+    },
+    {
+      onEditing(editing) {
+        search.disabled = editing;
+        if (!editing && deferredPaint) {
+          const id =
+            document.activeElement?.closest("[data-entry]")?.dataset.entry;
+          paintLibrary();
+          if (id)
+            Array.from(personal.querySelectorAll("[data-entry]"))
+              .find((row) => row.dataset.entry === id)
+              ?.querySelector("[data-rename]")
+              ?.focus({ preventScroll: true });
+        }
+      },
+    },
+  );
+  search.oninput = search.oncompositionend = (e) => {
+    if (e.target.disabled || e.isComposing) return;
+    query = e.target.value;
+    version++;
+    pending?.abort();
+    records = [];
+    nextCursor = null;
+    listError = "";
+    loading = true;
+    paintLibrary();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => void loadList(), 220);
+  };
+  const form = $("[data-feedback]");
+  let stamp, key;
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(form));
+    const jobId = new URL(location.href).searchParams.get("feedbackJob");
+    if (jobId) data.jobId = jobId;
+    const payload = JSON.stringify(data);
+    if (payload !== stamp) {
+      key = crypto.randomUUID();
+      stamp = payload;
+    }
+    const submit = form.querySelector("button"),
+      result = form.querySelector('[role="status"]');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    result.textContent = "正在提交…";
+    try {
+      await client.json("/feedback", { method: "POST", body: data, key });
+      if (!form.isConnected) return;
+      form.reset();
+      stamp = null;
+      result.textContent = "反馈已收到，可在这里查看处理结果。";
+      void loadHistory();
+    } catch (err) {
+      result.textContent = err.message;
+    } finally {
+      submit.disabled = false;
+    }
+  };
+}
+function paintLibrary(force = false) {
+  const node = $("[data-library]");
+  if (!node) return;
+  if (!force && $(".shelf-edit")) {
+    deferredPaint = true;
+    return;
+  }
+  deferredPaint = false;
+  node.setAttribute("aria-busy", String(loading));
+  node.innerHTML =
+    (records.length
+      ? shelf.items(records, practiceLink, home.shelfOptions)
+      : "") +
+    (loading
+      ? '<p role="status">正在加载乐谱…</p>'
+      : listError
+        ? `<p class="commerce-alert" role="alert">${esc(listError)} <button type="button" data-retry>重新加载</button></p>`
+        : !records.length
+          ? `<div class="commerce-empty">${query.trim() ? "没有找到匹配的乐谱。" : '曲库里还没有乐谱。<a href="/practice.html?view=audio">试试音频转谱</a>'}</div>`
+          : nextCursor
+            ? '<button type="button" data-more>继续加载</button>'
+            : "");
+  home.controls();
+  node
+    .querySelector("[data-more]")
+    ?.addEventListener("click", () => void loadList(true));
+  node
+    .querySelector("[data-retry]")
+    ?.addEventListener("click", () => void loadList(!!nextCursor));
+}
+async function loadList(append = false) {
+  if (!client.session) return;
+  const current = ++version;
+  pending?.abort();
+  const controller = (pending = new AbortController());
+  const timer = setTimeout(() => controller.abort(), 15000);
+  const params = new URLSearchParams({ limit: "30", order: "recent" });
+  if (query.trim()) params.set("q", query.trim());
+  if (append && nextCursor) params.set("cursor", nextCursor);
+  loading = true;
+  listError = "";
+  paintLibrary();
   try {
-    await fn();
-  } catch (e) {
-    state.error = e.message;
+    const result = await client.json("/library/entries?" + params, {
+      signal: controller.signal,
+    });
+    if (current !== version) return;
+    records = append ? [...records, ...result.records] : result.records;
+    nextCursor = result.nextCursor;
+  } catch (err) {
+    if (current === version)
+      listError = controller.signal.aborted
+        ? "加载超时，请检查网络。"
+        : err.message;
   } finally {
-    state.busy = false;
-    render();
+    clearTimeout(timer);
+    if (current === version) {
+      loading = false;
+      paintLibrary();
+    }
   }
 }
-async function load() {
-  state.info = await client.json("/product");
-  await client.initialize();
-  if (!client.session) return;
-  const results = await Promise.all([
-    client.json("/library/entries?limit=30"),
-    client.json("/recognition/jobs"),
-    client.json("/recognition/quota"),
-    client.json("/feedback"),
-  ]);
-  state.records = results[0].records;
-  state.nextCursor = results[0].nextCursor;
-  state.jobs = results[1].jobs;
-  state.quota = results[2];
-  state.feedback = results[3].feedback;
+async function loadHistory() {
+  const history = $("[data-history]");
+  if (!history) return;
+  try {
+    const { feedback } = await client.json("/feedback", {
+      signal: AbortSignal.timeout(14000),
+    });
+    history.innerHTML = feedback
+      .map(
+        (f) =>
+          `<article class="commerce-feedback"><span class="commerce-tag">${esc(stateLabels[f.state] || f.state)}</span><p>${esc(f.message)}</p>${f.reply ? `<blockquote>${esc(f.reply)}</blockquote>` : ""}<small>${date(f.createdAt)}</small></article>`,
+      )
+      .join("");
+  } catch {
+    history.innerHTML = "<p>反馈记录加载失败。</p><button>重试</button>";
+    history.querySelector("button").onclick = loadHistory;
+  }
 }
-function guest() {
-  return `<section class="commerce-hero"><div><div class="commerce-eyebrow">QINBAN · PRIVATE MUSIC LIBRARY</div><h1>把手里的谱，<br>变成每天都想练的谱。</h1><p>原谱私有保存，识别后对照核对。用自己的速度，分手、循环、反复练习。换一台设备，仍从自己的曲库开始。</p><div class="commerce-actions"><a class="commerce-button primary" href="${currentSignInHref("register")}">注册账号</a><a class="commerce-button" href="${currentSignInHref()}">登录</a><a class="commerce-button" href="/practice.html">体验练习室</a></div><p class="commerce-muted">上传保存与识谱分开。每条完整谱行 5 积分，开始前确认消耗。<a href="/subscription.html">查看订阅与积分</a></p></div><div class="commerce-hero-art" aria-hidden="true"><div class="commerce-mini-score"><b>今天，慢一点也很好。</b><div class="commerce-staff">𝄞 ♩ ♫ ♩</div><small>自己的谱 · 自己的速度 · 每一次进步</small></div></div></section><div class="commerce-grid"><section class="commerce-card"><span class="commerce-tag">01 私有保存</span><h3>原谱和修改版都留下</h3><p>图片、PDF、数字谱放进自己的账号，历史修订随时可查。</p></section><section class="commerce-card"><span class="commerce-tag">02 托管识谱</span><h3>手机上传，后台处理</h3><p>选择完整谱行后开始任务，关闭页面也能回来查看进度。</p></section><section class="commerce-card"><span class="commerce-tag">03 对照练习</span><h3>核对后，按自己的节奏练</h3><p>把结构通过的识别结果另存为草稿，再核对、修改和播放。</p></section></div>`;
-}
-function library() {
-  const q = state.query.toLowerCase(),
-    records = state.records.filter((r) => r.title.toLowerCase().includes(q));
-  return `<section class="commerce-summary"><div><div class="commerce-eyebrow">YOUR PRIVATE LIBRARY</div><h1>我的乐谱，随时接着练。</h1><p>${esc(client.session.user.email)}<br>原始曲谱与修改历史私有保存。</p><div class="commerce-actions"><a class="commerce-button primary" href="/recognition.html">拍照或上传识谱</a><a class="commerce-button" href="/account.html">导入数字谱与管理资料</a></div></div>${state.quota ? `<aside class="commerce-quota"><strong>${state.quota.remaining}</strong> ${state.quota.unit === "point" ? `可用积分<small>冻结 ${state.quota.held} 积分 · 每行 ${state.quota.pointsPerRegion} 积分</small><a href="/subscription.html">订阅 / 补充积分</a>` : `个本月可用任务<small>已用 ${state.quota.used} / ${state.quota.limit} · ${state.quota.period}</small>`}</aside>` : ""}</section>${!state.info?.recognitionAvailable ? '<p class="commerce-notice">识谱服务暂未启用或已暂停。上传资料、已保存的乐谱和练习功能仍可使用。</p>' : ""}<div class="commerce-section-heading"><h2>私有曲库 <small class="commerce-muted">${state.records.length} 首已载入</small></h2><a href="/account.html">历史、备份与回收站</a></div><section class="commerce-card"><label for="score-search">查找曲目<input id="score-search" value="${esc(state.query)}" placeholder="输入曲名" maxlength="100"></label>${shelf.markup(records, practiceLink)}${!records.length ? '<div class="commerce-empty"><p>还没有这首乐谱。可以导入数字文件，或拍照建立识谱任务。</p></div>' : ""}${state.nextCursor ? "<button data-more>继续载入曲目</button>" : ""}</section>${
-    state.jobs.length
-      ? `<section class="commerce-card"><h2>最近的识谱任务</h2>${state.jobs
+async function loadJobs() {
+  const target = $("[data-recent-jobs]");
+  if (!target) return;
+  try {
+    const { jobs } = await client.json("/recognition/jobs?view=recent", {
+      signal: AbortSignal.timeout(14000),
+    });
+    target.innerHTML = jobs.length
+      ? `<section class="commerce-section commerce-card"><h2>最近的识谱任务</h2>${jobs
           .slice(0, 4)
           .map(
             (j) =>
-              `<article class="commerce-task-row"><div><strong>${esc(j.title)}</strong><span class="commerce-muted">${esc(stateLabels[j.state] || j.state)} · ${j.progress.complete}/${j.progress.total} 行</span></div><a class="commerce-button" href="/recognition.html?job=${j.jobId}">查看任务</a></article>`,
+              `<article class="commerce-task-row"><div><strong>${esc(j.title)}</strong><span class="commerce-muted">${esc(stateLabels[j.state] || j.state)} · ${j.progress.complete}/${j.progress.total} 行</span></div><a class="commerce-button" href="/recognition.html?job=${encodeURIComponent(j.jobId)}">查看任务</a></article>`,
           )
           .join("")}</section>`
-      : ""
-  }`;
+      : "";
+  } catch {
+    target.innerHTML = "<p>识谱任务加载失败。<button>重试</button></p>";
+    target.querySelector("button").onclick = loadJobs;
+  }
 }
-function support() {
-  return `<section class="commerce-section commerce-card" id="support"><div class="commerce-eyebrow">HELP & FEEDBACK</div><h2>需要帮忙时，问题留在这里。</h2><p>原图应清楚、完整，框选时保留整条左右手谱表。AI 返回完整结构也需要对照原谱核对；播放顺畅不能证明逐音正确。</p><details><summary>什么情况下退回识谱积分？</summary><p>提交时冻结积分，结束后仅结算返回完整且通过基础检查的谱行；失败、未开始和取消的未成功行释放冻结。系统内部补救不额外扣分。错识可提交反馈，由运营核对并补偿积分。</p></details><details><summary>关闭页面后，任务会停止吗？</summary><p>已提交的任务在服务器继续处理。重新登录后可查看进度，成功行保留，只需重试未完成行。</p></details><details><summary>如何保存原始文件和历史？</summary><p>在“账号与资料”中下载完整备份、恢复历史或从回收站取回曲目。登录不会自动上传旧本机曲库。</p></details>${state.info?.supportContact ? `<p>联系说明：${esc(state.info.supportContact)}</p>` : ""}${client.session ? `<form data-feedback><label>问题类别<select name="category"><option value="recognition">识谱结果</option><option value="practice">手机或练习体验</option><option value="account">账号与曲库</option><option value="other">其他</option></select></label><label>问题描述<textarea name="message" maxlength="4000" required placeholder="描述遇到的步骤与现象。请勿填写密码或验证码。">${esc(state.feedbackDraft.message)}</textarea></label><button class="primary" type="submit" ${state.busy ? "disabled" : ""}>提交反馈</button></form>${state.feedback.map((f) => `<article class="commerce-feedback"><span class="commerce-tag">${esc(stateLabels[f.state] || f.state)}</span><p>${esc(f.message)}</p>${f.reply ? `<blockquote>运营回复：${esc(f.reply)}</blockquote>` : ""}<small>${date(f.createdAt)}</small></article>`).join("")}` : '<a class="commerce-button" href="/account.html">登录后提交反馈</a>'}</section>`;
+function showAuxiliary() {
+  if (personal.hidden || !client.session || auxiliary) return;
+  auxiliary = true;
+  void loadList();
+  void loadHistory();
+  void loadJobs();
 }
-function render() {
-  root.innerHTML = layout({
-    active: "library",
-    session: client.session,
-    body: (client.session ? library() : guest()) + support(),
-    ...state,
-  });
-  bind();
+async function load() {
+  const before = client.epoch;
+  try {
+    await client.initialize({ signal: AbortSignal.timeout(12000) });
+    if (before !== client.epoch) return;
+    if (loadingSession) {
+      loadingSession = false;
+      render();
+      home.updateIdentity();
+      home.showPane();
+    }
+    if (
+      client.session &&
+      auxiliary &&
+      !personal.hidden &&
+      !$(".shelf-edit") &&
+      !$("[data-library]")?.contains(document.activeElement) &&
+      !loading
+    )
+      void loadList();
+    showAuxiliary();
+  } catch (error) {
+    if (error.code === "IDENTITY_CHANGED") return;
+    if (!client.session) {
+      personal.innerHTML =
+        '<p role="alert">暂时无法确认登录状态，公开乐谱仍可使用。</p><button>重试</button>';
+      personal.querySelector("button").onclick = load;
+    } else home.notice("私有曲库暂时无法刷新，请检查网络。");
+  }
 }
-function bind() {
-  shelf.bind(root, client.renameEntry, (result) => {
-    Object.assign(
-      state.records.find((r) => r.entryId === result.entryId) || {},
-      result,
-    );
-    state.message = "曲名已保存。";
-    render();
-  });
-  $("[data-feedback]")?.addEventListener("input", (e) => {
-    state.feedbackDraft = Object.fromEntries(new FormData(e.currentTarget));
-  });
-  if ($("[data-feedback] select"))
-    $("[data-feedback] select").value = state.feedbackDraft.category;
-  $("[data-feedback]")?.addEventListener("change", (e) => {
-    state.feedbackDraft = Object.fromEntries(new FormData(e.currentTarget));
-  });
-  $("#score-search")?.addEventListener("input", (e) => {
-    state.query = e.target.value;
-    const selection = e.target.selectionStart;
-    render();
-    $("#score-search").focus();
-    $("#score-search").setSelectionRange(selection, selection);
-  });
-  $("[data-feedback]")?.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const input = Object.fromEntries(new FormData(e.target));
-    const linked = new URL(location.href).searchParams.get("feedbackJob");
-    if (linked) input.jobId = linked;
-    run(async () => {
-      await client.json("/feedback", { method: "POST", body: input });
-      state.feedbackDraft = { category: "recognition", message: "" };
-      state.feedback = (await client.json("/feedback")).feedback;
-      state.message = "反馈已收到，可在这里查看处理结果。";
-    });
-  });
-  $("[data-more]")?.addEventListener("click", () =>
-    run(async () => {
-      const p = await client.json(
-        "/library/entries?limit=30&cursor=" + state.nextCursor,
-      );
-      state.records.push(...p.records);
-      state.nextCursor = p.nextCursor;
-    }),
-  );
-}
-run(load);
+render();
+void load();
+void fetch("/api/v1/product", {
+  credentials: "omit",
+  cache: "no-store",
+  signal: AbortSignal.timeout(12000),
+})
+  .then((r) => (r.ok ? r.json() : null))
+  .then((info) => {
+    if (!info) return;
+    policy = info;
+    root.querySelector("[data-discover-notice]").textContent =
+      info.announcement || "";
+    const contact = $("[data-support-contact]");
+    if (contact && info.supportContact) {
+      contact.hidden = false;
+      contact.textContent = "联系方式　" + info.supportContact;
+    }
+  })
+  .catch(() => {});
+window.addEventListener("hashchange", showAuxiliary);
 window.addEventListener("pageshow", (e) => {
-  if (e.persisted) void run(load);
+  if (e.persisted) void load();
 });
 window.addEventListener("focus", () => {
-  if ($(".shelf-edit")) void client.initialize().catch(() => {});
-  else if (!state.busy) void run(load);
+  if (!loadingSession) void load();
 });

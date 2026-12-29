@@ -60,12 +60,13 @@ export function createAccountClient({
       }
     }
     const r = await fetchImpl("/api/v1" + path, options);
-    if (generation !== epoch)
-      throw Object.assign(new Error("账号已切换，旧操作已停止。"), {
-        code: "IDENTITY_CHANGED",
-      });
+    if (generation !== epoch) {
+      void r.body?.cancel?.().catch(() => {});
+      checkEpoch(generation);
+    }
     if (!r.ok) {
       const e = await r.json().catch(() => ({}));
+      checkEpoch(generation);
       if (r.status === 401) {
         // A session that stops working mid-use is "expired"; a visitor who never signed in is not.
         if (session) expired = true;
@@ -81,10 +82,7 @@ export function createAccountClient({
       const original = r[method].bind(r);
       r[method] = async () => {
         const value = await original();
-        if (generation !== epoch)
-          throw Object.assign(new Error("账号已切换，旧数据已丢弃。"), {
-            code: "IDENTITY_CHANGED",
-          });
+        checkEpoch(generation);
         return value;
       };
     }
@@ -127,8 +125,10 @@ export function createAccountClient({
     },
     request,
     async initialize(options) {
+      const generation = epoch;
       try {
         const s = await api.json("/session", options);
+        checkEpoch(generation);
         update(s);
         return s;
       } catch (e) {
@@ -194,6 +194,7 @@ export function createAccountClient({
         expectedEpoch = epoch,
       } = {},
     ) {
+      checkEpoch(expectedEpoch);
       const data = new Uint8Array(await file.arrayBuffer()),
         hash = Array.from(
           new Uint8Array(await crypto.subtle.digest("SHA-256", data)),
@@ -267,8 +268,11 @@ export function createAccountClient({
   if (channel)
     channel.onmessage = () => {
       epoch++;
+      const previous = session;
       session = null;
-      onIdentityChange(null);
+      context = null;
+      expired = false;
+      onIdentityChange(null, previous);
       for (const fn of listeners) fn(null);
       void api.initialize().catch(() => {});
     };
@@ -301,7 +305,7 @@ export function createHostedLibrary(account) {
     metadataMap.clear();
     resourceCache.clear();
   });
-  async function list() {
+  async function initialize() {
     if (!initialized)
       initialized = account
         .initialize({ signal: AbortSignal.timeout(30_000) })
@@ -309,7 +313,10 @@ export function createHostedLibrary(account) {
           initialized = null;
           throw e;
         });
-    await initialized;
+    return initialized;
+  }
+  async function list() {
+    await initialize();
     if (!account.session) return { records: [], warnings: [] };
     const generation = account.epoch;
     const all = [];
@@ -438,6 +445,7 @@ export function createHostedLibrary(account) {
     return r;
   }
   return {
+    directSave: true,
     metadata,
     list,
     get,
@@ -448,17 +456,39 @@ export function createHostedLibrary(account) {
         Object.assign(known, saved);
       return saved;
     },
-    async openPractice(id) {
+    async openPractice(id, entryId) {
+      if (entryId) {
+        await initialize();
+        if (!account.session) throw noLogin();
+      }
       const generation = account.epoch;
-      const entry = await readEntry(
-        id,
-        generation,
-        AbortSignal.timeout(30_000),
-      );
+      const signal = AbortSignal.timeout(20_000);
+      // A deep link already identifies the private entry. Never page through
+      // the whole catalogue before requesting this one owner's document.
+      const entry = entryId
+        ? await account.json(
+            "/library/entries/" + encodeURIComponent(entryId),
+            {
+              signal,
+              expectedEpoch: generation,
+            },
+          )
+        : await readEntry(id, generation, signal);
+      if (
+        (entryId && entry.summary?.entryId !== entryId) ||
+        (id && entry.document?.id !== id) ||
+        entry.summary?.documentId !== entry.document?.id
+      )
+        throw new Error("乐谱与所选曲目不符，请返回曲库重新选择。");
+      const known = summaries.find((s) => s.entryId === entry.summary.entryId);
+      if (!known) summaries.push(entry.summary);
+      else if (known.revision <= entry.summary.revision)
+        Object.assign(known, entry.summary);
       const { toPracticeScore } = await import("../../lib/score-document.ts");
       account.checkEpoch(generation);
       return {
         score: toPracticeScore(entry.document),
+        revision: entry.summary.revision,
         warnings: entry.warnings || [],
         readRecord: async () =>
           entry.sourceNotation ? hydrate(entry, generation, true) : null,
@@ -529,9 +559,28 @@ export function createHostedLibrary(account) {
           body: payload,
         },
       );
-      if (!known) summaries.push(r.summary);
-      else Object.assign(known, r.summary);
-      return get(r.document.id, generation);
+      account.checkEpoch(generation);
+      const current = summaries.find((s) => s.entryId === r.summary.entryId);
+      if (!current) summaries.push(r.summary);
+      else if (current.revision <= r.summary.revision)
+        Object.assign(current, r.summary);
+      // The write response is the committed snapshot. A second GET could
+      // already describe another device's revision.
+      const { normalizeLibraryRecord } =
+        await import("../../lib/library-format.ts");
+      account.checkEpoch(generation);
+      return {
+        ...normalizeLibraryRecord({
+          ...record,
+          document: r.document,
+          revision: r.summary.revision,
+          createdAt: r.summary.updatedAt,
+          updatedAt: r.summary.updatedAt,
+          sourceNotation: r.sourceNotation,
+          warnings: r.warnings,
+        }),
+        entryId: r.summary.entryId,
+      };
     },
     async remove(docId) {
       const known = summaries.find((s) => s.documentId === docId);

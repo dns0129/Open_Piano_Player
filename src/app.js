@@ -6,13 +6,24 @@ import { createScoreOutput, practiceTitle } from "./score-output.js";
 import { readScoreDocument, toPracticeScore } from "../lib/score-document.ts";
 import { createLibraryPanel } from "./library-panel.js";
 import { $, $$, esc, icon, refreshIcons, read } from "./ui.js";
-import { capabilities, STATIC_NOTICE } from "./capabilities.js";
+import { capabilities } from "./capabilities.js";
 import { createApiClient } from "./api-client.js";
-import { createLibraryClient } from "./library.js";
+import { createLibraryClient, preserveOriginalFile } from "./library.js";
+import { readDigitalScore } from "./accounts/digital-import.js";
 import { createTaskVault } from "./task-vault.js";
 import { createFullScoreClient } from "./full-score-client.js";
 import { starterScore } from "../lib/starter-score.mjs";
-import { STATIC_SITE } from "../lib/asset-url.mjs";
+import { assetURL } from "../lib/asset-url.mjs";
+import {
+  loadPublicScore,
+  recordPublicScore,
+  readFavourites,
+  toggleFavourite,
+  shortTitle,
+  shortComposer,
+} from "./public-scores.js";
+import { showScoreDiscussion } from "./score-discussion.js";
+import { signInHref } from "./accounts/sign-in.js";
 import { transposeScore } from "../lib/score.mjs";
 import { parseTempoInput } from "../lib/tempo.mjs";
 import {
@@ -47,9 +58,20 @@ import "./practice-layout.css";
 import "./guitar.css";
 import "./search-discovery.css";
 import "./score-shelf.css";
+import "./audio-workspace.css";
+import "./device-library.css";
 
+const route = new URL(location.href).searchParams;
+const hosted = capabilities.mode === "hosted";
+let entryId = hosted ? route.get("entry") : null;
+const publicId = route.get("score");
+const requested = entryId !== null || publicId !== null;
 const startupSection =
-  read("qinban-section", "piano") === "guitar" ? "guitar" : "piano";
+  route.get("view") === "audio" || route.has("import")
+    ? "piano"
+    : read("qinban-section", "piano") === "guitar"
+      ? "guitar"
+      : "piano";
 const savedInstrument = read("qinban-instrument", DEFAULT_PIANO_INSTRUMENT);
 const state = {
   section: startupSection,
@@ -58,6 +80,8 @@ const state = {
     : DEFAULT_PIANO_INSTRUMENT,
   instrumentInfo: { status: "idle", progress: 0 },
   view: "practice",
+  publicId: null,
+  opening: requested,
   mode: "staff",
   score: startupSection === "guitar" ? guitarStarterScore : starterScore,
   cloudScores: [],
@@ -97,17 +121,17 @@ const state = {
   searchProviders: [],
   searchSourcesCount: 0,
   searchLinks: [],
-  audio: {
-    file: null,
-    sourceLink: "",
-    sourceResult: null,
-    status: "idle",
-    error: "",
-    abort: null,
-  },
 };
 if (state.section === "guitar") state.instrument = defaultInstrument("guitar");
 const lastSectionScores = new Map();
+function keepSectionScore() {
+  lastSectionScores.set(state.section, {
+    score: state.score,
+    revision: state.openRevision,
+    publicScore: state.publicId,
+    privateEntry: state.privateEntry,
+  });
+}
 const sectionLabel = () => (state.section === "guitar" ? "吉他" : "钢琴");
 function applySection(section) {
   const changed = state.section !== section;
@@ -146,7 +170,7 @@ function switchSection(section) {
   const view = ["library", "search"].includes(state.view)
     ? state.view
     : "practice";
-  lastSectionScores.set(state.section, state.score);
+  keepSectionScore();
   const id =
     capabilities.mode === "hosted"
       ? null
@@ -158,19 +182,22 @@ function switchSection(section) {
       scoreSection(record.summary) === section,
   );
   const previous = lastSectionScores.get(section);
-  if (saved && !saved.score && (!previous || previous.id !== id)) {
+  if (saved && !saved.score && previous?.score.id !== id) {
     player.pause();
     void openLibraryScore(id, view);
     return;
   }
   const score =
-    previous ||
+    previous?.score ||
     scoreLibrary.scores.find(
       (s) => s.id === id && scoreSection(s) === section,
     ) ||
     (section === "guitar" ? guitarStarterScore : starterScore);
-  setScore(score, [], undefined, {
+  setScore(score, [], previous?.publicScore ? null : undefined, {
     view,
+    revision: previous?.revision,
+    publicScore: previous?.publicScore,
+    privateEntry: previous?.privateEntry,
     rememberActive: !id || id === score.id,
   });
   if (view === "search" && !state.cloudLoaded) void syncCloudLibrary();
@@ -220,6 +247,7 @@ const durationText = (beats) => {
 };
 function toast(text, error = false) {
   let area = $("#toast");
+  if (!area) return;
   area.textContent = text;
   area.classList.toggle("error", error);
   area.classList.add("visible");
@@ -288,7 +316,15 @@ function setScore(
   score,
   warnings = [],
   sourceRecord,
-  { rememberActive = true, readSource, view = "practice" } = {},
+  {
+    rememberActive = true,
+    readSource,
+    view = "practice",
+    publicScore = null,
+    privateEntry,
+    mode = null,
+    revision = scoreLibrary.revisionFor(score),
+  } = {},
 ) {
   const epoch = ++sourceLoadEpoch;
   pendingPracticeSource = null;
@@ -299,10 +335,19 @@ function setScore(
     releasePracticeSource(state.score.id);
     scoreLibrary.release(state.score.id);
   }
-  lastSectionScores.set(state.section, state.score);
+  keepSectionScore();
   applySection(scoreSection(score));
   state.document = readScoreDocument(score);
   state.score = toPracticeScore(state.document);
+  state.openRevision = revision;
+  state.opening = false;
+  state.publicId = publicScore;
+  state.privateEntry =
+    hosted && !publicScore
+      ? privateEntry ||
+        scoreLibrary.records.find((row) => row.id === score.id)?.entryId ||
+        null
+      : null;
   state.renderPractice = createPracticeRenderer(state.score);
   try {
     if (rememberActive && capabilities.mode !== "hosted")
@@ -321,7 +366,11 @@ function setScore(
     state.section === "guitar"
       ? ["tab", "roll"]
       : ["staff", "numbered", "roll"];
-  state.mode = modes.includes(preferred) ? preferred : modes[0];
+  state.mode = modes.includes(mode)
+    ? mode
+    : modes.includes(preferred)
+      ? preferred
+      : modes[0];
   state.tempo = state.score.tempo;
   state.beat = 0;
   state.warnings = warnings;
@@ -329,7 +378,7 @@ function setScore(
   state.loopStart = 0;
   state.loopEnd = measureEnd(Math.min(3, measureCount() - 1));
   // A returning player gets their practice tempo, loop and place back.
-  const remembered = practiceMemory.recall(state.score);
+  const remembered = activeMemory().recall(state.score);
   if (remembered) {
     state.tempo = remembered.tempo;
     if (remembered.loopEnd > remembered.loopStart) {
@@ -396,29 +445,78 @@ function setScore(
 }
 
 let disposePracticeLayout;
+let leavingPage = false;
+let warmUpTimer, warmUpFrame;
+function cancelWarmUp() {
+  clearTimeout(warmUpTimer);
+  if (warmUpFrame != null) cancelAnimationFrame(warmUpFrame);
+  warmUpTimer = warmUpFrame = undefined;
+}
+function scheduleWarmUp() {
+  cancelWarmUp();
+  const session = modalEpoch();
+  // A failed or still-opening link has no playable score. Avoid creating an
+  // audio context or competing with the initial sheet download on such pages.
+  const canLoad = () =>
+    state.view === "practice" &&
+    !state.opening &&
+    !leavingPage &&
+    !document.hidden &&
+    !navigator.connection?.saveData &&
+    modalEpoch() === session &&
+    !$(".modal, dialog[open]") &&
+    player.instrumentState.status === "idle";
+  if (!canLoad()) return;
+  // Opening an export or navigating back can outlive a delayed WebKit timer.
+  // Wait for the next visible frame, then check the original view once more.
+  warmUpTimer = setTimeout(() => {
+    warmUpFrame = requestAnimationFrame(() => {
+      if (canLoad()) void player.warmUp();
+    });
+  }, 750);
+}
+// Tabs share a document so an audio draft can survive a visit to practice.
+// Refreshing or copying its address must still open the tab and score in view.
+function syncAddress() {
+  if (state.opening || leavingPage) return;
+  const url = new URL(location.href);
+  const query = url.searchParams;
+  for (const key of ["entry", "score", "mode", "view", "comments", "import"])
+    query.delete(key);
+  entryId = state.view === "practice" ? state.privateEntry : null;
+  if (state.view === "practice" && state.publicId) {
+    query.set("score", state.publicId);
+    query.set("mode", state.mode);
+  } else if (entryId) query.set("entry", entryId);
+  else query.set("view", state.view);
+  if (url.href !== location.href)
+    window.history.replaceState(window.history.state, "", url.href);
+}
 function render() {
-  document.title = `琴伴 · ${sectionLabel()}练习室`;
+  document.title = `琴伴 · ${state.view === "audio" ? "音频转谱" : state.view === "practice" ? shortTitle(state.score.title) : state.view === "library" ? "我的曲库" : "搜索乐谱"}`;
   disposePracticeLayout?.();
   if (state.mode === "source" && !originalNotation()) state.mode = "staff";
-  $("#source-audio")?.pause();
+  syncAddress();
+  stopLibraryPreview();
+  if ($(".audio-page")) leaveAudio();
   state.renderer?.destroy();
   $("#app").innerHTML =
-    `<div data-section="${state.section}" class="app-shell ${state.view === "practice" ? "has-practice" : ""}">
-${state.view === "practice" ? '<div class="practice-header-panel practice-fold"><div>' : ""}<header id="app-header" class="app-header"><a class="brand" href="${capabilities.mode === "hosted" ? "/" : "#"}" aria-label="琴伴首页"><span class="brand-symbol">${icon("piano")}</span><span>琴伴<small>${capabilities.mode === "hosted" ? "商业版练习室" : capabilities.mode === "local" ? "开发者模式" : "公开练习版"}</small></span></a>
+    `<div data-section="${state.section}" data-public="${!!state.publicId}" class="app-shell ${state.view === "practice" ? "has-practice" : ""}">
+${state.view === "practice" ? '<div class="practice-header-panel practice-fold"><div>' : ""}<header id="app-header" class="app-header"><a class="brand" href="${assetURL("/")}" aria-label="琴伴首页"><img class="brand-symbol" src="${assetURL("/favicon.svg")}" width="34" height="34" alt=""><span>琴伴</span></a>
 <div class="instrument-sections" role="group" aria-label="乐器分区"><button data-section="piano" aria-pressed="${state.section === "piano"}" class="${state.section === "piano" ? "selected" : ""}">${icon("piano")}钢琴</button><button data-section="guitar" aria-pressed="${state.section === "guitar"}" class="${state.section === "guitar" ? "selected" : ""}">${icon("guitar")}吉他</button></div>
-<nav class="main-nav" aria-label="主导航"><button data-nav="practice" class="nav-tab ${state.view === "practice" ? "active" : ""}">${icon("music-2")}<span>练习室</span></button><button data-nav="library" class="nav-tab ${state.view === "library" ? "active" : ""}">${icon("book-open")}<span>我的曲库</span><small>${availableScores().length}</small></button><button data-nav="search" class="nav-tab ${state.view === "search" ? "active" : ""}">${icon("search")}<span>搜索</span></button>${!capabilities.coreOnly && state.section === "piano" ? `<button data-nav="audio" class="nav-tab ${state.view === "audio" ? "active" : ""}">${icon("audio-lines")}<span>音频转谱</span></button>` : ""}</nav>
-<div class="header-actions">${capabilities.mode === "hosted" ? '<a class="button quiet" href="/">我的曲库</a><a class="button quiet" href="/recognition.html">上传识谱</a><a class="button quiet" href="/account.html">账号</a>' : ""}${capabilities.recognition && state.section === "piano" ? '<button class="button quiet" data-fullscore-jobs>识谱任务</button>' : ""}<button class="button quiet" data-upload aria-label="导入乐谱">${icon("upload")}<span>${capabilities.mode === "hosted" ? "导入数字谱" : "导入乐谱"}</span></button>${capabilities.recognition ? `<button class="icon-button" data-settings aria-label="AI 与设置" title="AI 与设置">${icon("sliders-horizontal")}</button>` : ""}</div></header>${state.view === "practice" ? "</div></div>" : ""}
+<nav class="main-nav" aria-label="主导航"><button data-nav="practice" class="nav-tab ${state.view === "practice" ? "active" : ""}">${icon("music-2")}<span>练习室</span></button><button data-nav="library" class="nav-tab ${state.view === "library" ? "active" : ""}">${icon("book-open")}<span>我的曲库</span>${hosted ? "" : `<small>${availableScores().length}</small>`}</button><button data-nav="search" class="nav-tab ${state.view === "search" ? "active" : ""}">${icon("search")}<span>搜索</span></button>${state.section === "piano" ? `<button data-nav="audio" class="nav-tab ${state.view === "audio" ? "active" : ""}">${icon("audio-lines")}<span>音频转谱</span></button>` : ""}</nav>
+<div class="header-actions">${state.publicId && state.view === "practice" ? `<button class="icon-button" data-favourite aria-pressed="${readFavourites().has(state.publicId)}" aria-label="${readFavourites().has(state.publicId) ? "取消收藏" : "收藏到本机"}">${icon("heart")}</button>${hosted ? `<button class="icon-button" data-comments aria-label="乐谱评论">${icon("message-circle")}</button>` : ""}` : ""}${hosted ? '<a class="button quiet practice-account" href="/account.html">账号</a>' : ""}${capabilities.recognition && state.section === "piano" ? '<button class="button quiet" data-fullscore-jobs>识谱任务</button>' : ""}<button class="button quiet" data-upload aria-label="导入乐谱">${icon("upload")}<span>${capabilities.mode === "hosted" ? "导入数字谱" : "导入乐谱"}</span></button>${capabilities.recognition ? `<button class="icon-button" data-settings aria-label="AI 与设置" title="AI 与设置">${icon("sliders-horizontal")}</button>` : ""}</div></header>${state.view === "practice" ? "</div></div>" : ""}
 <main class="view-${state.view}">${state.view === "library" ? libraryView() : state.view === "search" ? searchView() : state.view === "audio" ? audioView() : practiceView()}</main>
 ${state.view === "practice" ? '<div class="practice-mobile-nav-panel practice-fold"><div>' : ""}<nav class="mobile-nav" aria-label="移动端主导航">${[
-      ["practice", "music-2", "练习室"],
-      ["library", "book-open", "曲库"],
-      ["search", "search", "搜索"],
-      ["audio", "audio-lines", "转谱"],
+      ["home", "disc-3", "发现"],
+      ["library", "library", "我的曲库"],
+      ["audio", "audio-lines", "音频转谱"],
+      ["practice", "piano", "练习室"],
     ]
       .filter(
         ([view]) =>
-          (!capabilities.coreOnly && state.section === "piano") ||
-          ["practice", "library", "search"].includes(view),
+          state.section === "piano" ||
+          ["home", "practice", "library"].includes(view),
       )
       .map(
         ([view, symbol, label]) =>
@@ -437,6 +535,7 @@ ${state.view === "practice" ? '<div class="practice-mobile-nav-panel practice-fo
   } else if (state.view === "library") bindLibrary();
   else if (state.view === "audio") bindAudio();
   else bindSearch();
+  scheduleWarmUp();
   updateLibraryLoading();
 }
 function practiceView() {
@@ -531,6 +630,20 @@ function safeLink(url, label) {
   }
 }
 function bindCommon() {
+  $("[data-favourite]")?.addEventListener("click", (e) => {
+    try {
+      const active = toggleFavourite(state.publicId).has(state.publicId);
+      e.currentTarget.setAttribute("aria-pressed", String(active));
+      e.currentTarget.setAttribute(
+        "aria-label",
+        active ? "取消收藏" : "收藏到本机",
+      );
+      toast(active ? "已收藏到这台设备" : "已取消收藏");
+    } catch (error) {
+      toast(error.message, true);
+    }
+  });
+  $("[data-comments]")?.addEventListener("click", openComments);
   $$("button[data-section]").forEach(
     (button) => (button.onclick = () => switchSection(button.dataset.section)),
   );
@@ -538,6 +651,15 @@ function bindCommon() {
   $$("[data-nav]").forEach(
     (b) =>
       (b.onclick = () => {
+        if (b.dataset.nav === "home") {
+          $(".brand").click();
+          return;
+        }
+        if (hosted && b.dataset.nav === "library" && !hasAudioDraft()) {
+          player.pause();
+          location.assign("/#library");
+          return;
+        }
         player.pause();
         state.searchAbort?.abort();
         navigationEpoch++;
@@ -553,13 +675,28 @@ function bindCommon() {
   $$("[data-upload]").forEach((b) => (b.onclick = openImportChooser));
   $$("[data-ai]").forEach((b) => (b.onclick = () => openSearch()));
   $$("[data-settings]").forEach((b) => (b.onclick = openSettings));
-  $(".brand").onclick = (e) => {
-    if (capabilities.mode === "hosted") return;
-    e.preventDefault();
-    navigationEpoch++;
-    state.view = "practice";
-    render();
-  };
+  for (const anchor of $$(".app-shell a[href]")) {
+    anchor.addEventListener("click", (e) => {
+      if (
+        e.defaultPrevented ||
+        e.metaKey ||
+        e.ctrlKey ||
+        anchor.target === "_blank" ||
+        anchor.hasAttribute("download")
+      )
+        return;
+      if (
+        hasAudioDraft() &&
+        !window.confirm(
+          "离开后，未保存的录音片段和转谱结果将被清除。确定离开吗？",
+        )
+      ) {
+        e.preventDefault();
+        return;
+      }
+      player.pause();
+    });
+  }
   $("#file-input").onchange = async (e) => {
     const f = e.target.files[0];
     e.target.value = "";
@@ -573,13 +710,22 @@ function bindCommon() {
   document.ondragover = (e) => e.preventDefault();
   document.ondrop = (e) => {
     e.preventDefault();
-    if (isLibraryLoading()) return;
+    if (isLibraryLoading() || state.opening) return;
     const f = e.dataTransfer.files[0];
     if (f) {
       if (isAudioFile(f) && state.section === "piano") receiveAudio(f);
       else receiveFile(f);
     }
   };
+}
+function openComments() {
+  if (!state.publicId || !accountClient) return;
+  player.pause();
+  showScoreDiscussion({
+    client: accountClient,
+    item: { id: state.publicId, title: shortTitle(state.score.title) },
+    trigger: $("[data-comments]"),
+  });
 }
 function instrumentStatusText() {
   const info = state.instrumentInfo;
@@ -660,6 +806,7 @@ function bindNotationModes() {
   function change(mode) {
     if (state.mode === mode) return;
     state.mode = mode;
+    syncAddress();
     if (mode !== "source") {
       try {
         localStorage.setItem(
@@ -857,7 +1004,7 @@ function seekMeasure(step) {
   );
 }
 function rememberPractice() {
-  practiceMemory.remember(state.score, {
+  activeMemory().remember(state.score, {
     tempo: state.tempo,
     beat: state.beat,
     loopStart: state.loopStart,
@@ -905,7 +1052,10 @@ function setTempo(tempo) {
 function transpose(amount) {
   try {
     const s = transposeScore(state.score, amount);
-    setScore(s, state.warnings);
+    setScore(s, state.warnings, undefined, {
+      revision: s.id === state.score.id ? state.openRevision : 0,
+      publicScore: state.publicId,
+    });
     toast(`${amount > 0 ? "升高" : "降低"}半音，谱面与播放已同步。`);
   } catch (e) {
     toast(e.message, true);
@@ -1034,12 +1184,13 @@ function drawNotation() {
     const heading = document.createElement("div");
     heading.className = "practice-score-heading";
     const title = esc(practiceTitle(score.title));
+    const displayTitle = state.publicId ? esc(shortTitle(score.title)) : title;
     const meter = (
       score.measureMap?.[0]?.timeSignature || score.timeSignature
     ).join("/");
     heading.innerHTML = `<span class="score-meter">${meter} <span aria-label="原速">♩ = ${score.tempo}</span></span>
-      <h1 class="practice-current" title="${title}">${title}</h1>
-      <span class="score-credit">${esc(score.composer === "未知" ? "" : score.composer || "")}</span>`;
+      <h1 class="practice-current" title="${title}">${displayTitle}</h1>
+      <span class="score-credit">${esc(state.publicId ? shortComposer(score.composer) : score.composer === "未知" ? "" : score.composer || "")}</span>`;
     $("#notation").prepend(heading);
     state.renderer.setBeat(state.beat);
     refreshZoomUI();
@@ -1051,8 +1202,8 @@ function drawNotation() {
 }
 async function openNoteEditor() {
   const originalId = state.score.id,
-    baseRevision =
-      scoreLibrary.records.find((r) => r.id === originalId)?.revision || 0;
+    baseRevision = state.openRevision,
+    owner = accountClient?.epoch;
   player.pause();
   modal(
     "编辑与改编乐谱",
@@ -1084,10 +1235,22 @@ async function openNoteEditor() {
     onClose: closeModal,
     onPreview: (_midi, _duration, score, id) => player.previewNotes(score, id),
     onSave: async (score, updatedSource) => {
+      if (epoch !== modalEpoch()) return;
+      accountClient?.checkEpoch(owner);
+      if (hosted && !accountClient.session) {
+        closeModal();
+        setScore(score, [], null, { rememberActive: false });
+        toast("已在本页应用修改。离开前请导出乐谱，避免丢失。");
+        return;
+      }
       await remember(score, updatedSource, undefined, {
         expectedRevision: score.id === originalId ? baseRevision : 0,
       });
+      if (epoch !== modalEpoch()) return;
+      accountClient?.checkEpoch(owner);
       const savedSource = await scoreLibrary.readSource(score);
+      if (epoch !== modalEpoch()) return;
+      accountClient?.checkEpoch(owner);
       closeModal();
       setScore(score, [], savedSource);
       toast("修改已保存到曲库，五线谱、简谱与播放已更新。");
@@ -1105,6 +1268,10 @@ const { modal, closeModal, requestCloseModal, modalEpoch, setModalCleanup } =
 const practiceMemory = createPracticeMemory({
   persist: capabilities.mode !== "hosted",
 });
+const publicMemory = hosted
+  ? createPracticeMemory({ key: "qinban-public-practice-v1" })
+  : practiceMemory;
+const activeMemory = () => (state.publicId ? publicMemory : practiceMemory);
 const practiceSession = createPracticeSession({
   onPlay: () => void togglePlay(),
   onPause: () => player.pause(),
@@ -1122,19 +1289,43 @@ const accountClient =
     ? createAccountClient({
         onIdentityChange: (session, previous) => {
           // The first signed-in session has no previous private score to clear.
-          if (session && !previous) return;
+          if (session && !previous) {
+            if (
+              state.view === "audio" &&
+              $("[data-audio-title]") &&
+              !$(".transcribe-progress")
+            )
+              render();
+            return;
+          }
+          if (!state.opening || entryId) navigationEpoch++;
+          leaveAudio(true);
           player.stop();
           if ($("#modal-root")?.childElementCount) closeModal();
           resetShelf();
           scoreLibrary.reset();
           lastSectionScores.clear();
+          practiceMemory.clear();
+          if (state.opening) {
+            if (entryId)
+              openingPanel(new Error("账号已切换，请重新打开乐谱。"));
+            return;
+          }
+          if (state.publicId) {
+            if (state.view !== "practice") render();
+            return;
+          }
           state.sourceRecord = null;
           state.notationScore = null;
           sourceLoadEpoch++;
           setScore(
             state.section === "guitar" ? guitarStarterScore : starterScore,
+            [],
+            null,
+            { view: state.view === "audio" ? "audio" : "practice" },
           );
           lastSectionScores.clear();
+          practiceMemory.clear();
         },
       })
     : null;
@@ -1186,6 +1377,7 @@ function updateLibraryLoading() {
 }
 const {
   resetShelf,
+  stopLibraryPreview,
   libraryView,
   bindLibrary,
   availableScores,
@@ -1208,17 +1400,31 @@ const {
   modal,
   openOnlineSearch: (query) => openSearch(query),
   openLibraryScore,
+  cancelOpen: () => {
+    navigationEpoch++;
+  },
   onLoadingChange: updateLibraryLoading,
 });
-const { isAudioFile, audioView, receiveAudio, bindAudio } =
-  createAudioWorkspace({
-    state,
-    player,
-    render,
-    toast,
-    api,
-    capabilities,
-  });
+const {
+  isAudioFile,
+  audioView,
+  receiveAudio,
+  bindAudio,
+  leaveAudio,
+  hasAudioDraft,
+} = createAudioWorkspace({
+  state,
+  player,
+  render,
+  toast,
+  api,
+  capabilities,
+  remember,
+  setScore,
+  accountClient,
+  modal,
+  closeModal,
+});
 const {
   openSearch,
   searchView: onlineSearchView,
@@ -1241,7 +1447,7 @@ const {
   remember,
   fileDataURL: (file) => importFlows.fileDataURL(file),
   safeLink,
-  receiveFile: (...args) => importFlows.receiveFile(...args),
+  receiveFile,
 });
 function searchView() {
   return state.searchScope === "online" ? onlineSearchView() : libraryView();
@@ -1280,8 +1486,42 @@ const importFlows = createImportFlows({
   openSearch,
   safeLink,
 });
-const { openSettings, openImportChooser, receiveFile, openFullScoreTasks } =
-  importFlows;
+const { openSettings, openImportChooser, openFullScoreTasks } = importFlows;
+async function receiveFile(file, source = null) {
+  if (!hosted) return importFlows.receiveFile(file, source);
+  if (isAudioFile(file)) return receiveAudio(file);
+  const owner = accountClient.epoch,
+    guest = !accountClient.session;
+  const version = ++navigationEpoch;
+  player.pause();
+  try {
+    toast("正在读取乐谱…");
+    const { score, warnings } = await readDigitalScore(
+      file,
+      accountClient,
+      owner,
+      state.section,
+    );
+    if (version !== navigationEpoch) return;
+    if (!guest) {
+      const original = await preserveOriginalFile(file);
+      accountClient.checkEpoch(owner);
+      if (version !== navigationEpoch) return;
+      await remember(score, undefined, original, {
+        expectedRevision: 0,
+        warnings,
+      });
+      accountClient.checkEpoch(owner);
+    }
+    if (version !== navigationEpoch) return;
+    setScore(score, warnings, null, { rememberActive: false });
+    toast(guest ? "已在本机打开，未保存到账号。" : "乐谱已保存到我的曲库。");
+  } catch (error) {
+    if (version !== navigationEpoch || error.code === "IDENTITY_CHANGED")
+      return;
+    toast(error.message || "未能读取乐谱，请重试。", true);
+  }
+}
 const { openExport, openPrintScore } = createScoreOutput({
   state,
   modal,
@@ -1304,6 +1544,7 @@ function download(content, name, type) {
   return deliverFile(toFile(content, name, type));
 }
 document.addEventListener("keydown", (e) => {
+  if (state.opening || $(".discussion-sheet[open]")) return;
   if (isLibraryLoading()) {
     if (!e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault();
     return;
@@ -1349,55 +1590,150 @@ const startupActiveId =
   capabilities.mode === "hosted"
     ? null
     : read(sectionKey("qinban-active-score", startupSection), null);
-setScore(state.score, [], undefined, { rememberActive: false });
-const startupNavigation = navigationEpoch;
-const startupModal = modalEpoch();
-export const startupReady = Promise.all([
-  syncLocalLibrary(),
-  taskVault.initialize(),
-])
-  .then(async () => {
-    const entryId =
-      capabilities.mode === "hosted" &&
-      new URL(location.href).searchParams.get("entry");
-    const chosen = scoreLibrary.records.find((record) =>
-      entryId ? record.entryId === entryId : record.id === startupActiveId,
-    );
+function openingPanel(error) {
+  cancelWarmUp();
+  state.opening = true;
+  const expired = error?.status === 401 || error?.code === "SESSION_REQUIRED";
+  const message = expired
+    ? "请先登录保存这份乐谱的账号。"
+    : error?.status === 404
+      ? "乐谱已移除，或当前账号无法访问。"
+      : error?.name === "TimeoutError"
+        ? "加载超时，请检查网络后重试。"
+        : error instanceof TypeError
+          ? "网络连接中断，请检查后重试。"
+          : error?.message;
+  $("#app").innerHTML = `<main class="score-opening">
+    <div role="${error ? "alert" : "status"}">${icon(error ? "file-music" : "loader-circle", error ? "" : "spin")}
+      <h1>${error ? "暂时无法打开乐谱" : "正在打开乐谱…"}</h1>
+      ${
+        error
+          ? `<p>${esc(message || "请稍后重试。")}</p>
+      ${expired ? `<a class="button primary" href="${esc(signInHref(location.pathname + location.search))}">登录后打开</a>` : '<button class="button primary" data-open-retry>重新加载</button>'}`
+          : ""
+      }
+      <a class="button quiet" href="${entryId ? "/#library" : assetURL("/")}">返回${entryId ? "我的曲库" : "选谱"}</a>
+    </div></main>`;
+  refreshIcons();
+  $("[data-open-retry]")?.addEventListener("click", () => void openRequested());
+}
+async function openRequested() {
+  const publicId = new URL(location.href).searchParams.get("score");
+  const version = ++navigationEpoch;
+  openingPanel();
+  try {
     if (
-      chosen &&
-      navigationEpoch === startupNavigation &&
-      modalEpoch() === startupModal &&
-      state.view === "practice" &&
-      state.section === startupSection &&
-      state.score.id ===
-        (startupSection === "guitar" ? guitarStarterScore : starterScore).id
+      (entryId !== null && publicId !== null) ||
+      entryId === "" ||
+      publicId === ""
     )
-      await openLibraryScore(chosen.id);
-  })
-  .catch((error) => toast(error.message, true));
-window.addEventListener("focus", () => void syncLocalLibrary().catch(() => {}));
-window.addEventListener("pagehide", rememberPractice);
-// Load the instrument samples while the page is idle, so the first tap on
-// Play sounds at once. Data-saver connections wait for that tap.
-if (!navigator.connection?.saveData)
-  requestAnimationFrame(() => {
-    (window.requestIdleCallback || ((run) => setTimeout(run, 1200)))(
-      () => void player.warmUp(),
-    );
-  });
-if (STATIC_SITE) toast(STATIC_NOTICE);
-if (accountClient)
-  window.addEventListener(
-    "focus",
-    () => void accountClient.initialize().catch(() => {}),
+      throw Error("乐谱链接不完整，请返回选谱。");
+    if (entryId) {
+      const loaded = await scoreLibrary.loadPractice(null, entryId);
+      if (version !== navigationEpoch) return;
+      setScore(loaded.score, loaded.warnings, undefined, {
+        readSource: loaded.readSource,
+        rememberActive: false,
+        privateEntry: entryId,
+      });
+    } else {
+      const score = await loadPublicScore(publicId);
+      if (version !== navigationEpoch) return;
+      setScore(score, [], null, {
+        rememberActive: false,
+        publicScore: publicId,
+        mode: route.get("mode") || "numbered",
+      });
+      recordPublicScore(publicId);
+    }
+    if (hosted && publicId) {
+      await accountClient
+        .initialize({ signal: AbortSignal.timeout(12000) })
+        .catch(() => {});
+      if (version === navigationEpoch && route.get("comments") === "1")
+        openComments();
+    }
+    if (!hosted && version === navigationEpoch)
+      void syncLocalLibrary().catch(() => {});
+  } catch (error) {
+    if (version === navigationEpoch) openingPanel(error);
+  }
+}
+function importDialog() {
+  const pictures = route.get("import") === "photo" && capabilities.recognition;
+  modal(
+    pictures ? "图片识谱" : "导入乐谱",
+    `<div class="import-choices"><button class="import-choice" data-pick-score>
+    <strong>${pictures ? "选择图片或 PDF" : "选择数字乐谱"}</strong>
+    <span>${pictures ? "支持 PNG、JPEG、WebP 和 PDF" : "支持 MusicXML、MXL、MIDI 和琴伴 JSON"}</span></button></div>`,
   );
+  $("[data-pick-score]").onclick = () => {
+    const input = $("#file-input");
+    input.accept = pictures
+      ? ".pdf,.png,.jpg,.jpeg,.webp"
+      : ".xml,.musicxml,.mxl,.mid,.midi,.json";
+    input.click();
+  };
+}
+function start() {
+  const tasks = taskVault.initialize().catch(() => {});
+  if (requested) return openRequested();
+  const view = ["audio", "library", "search"].includes(route.get("view"))
+    ? route.get("view")
+    : "practice";
+  setScore(state.score, [], undefined, { rememberActive: false, view });
+  if (route.has("import")) importDialog();
+  if (view === "search") void syncCloudLibrary();
+  const startupNavigation = navigationEpoch;
+  const startupModal = modalEpoch();
+  return Promise.all([refreshSessionAndLibrary(), tasks])
+    .then(async () => {
+      if (!startupActiveId || view !== "practice" || route.has("import"))
+        return;
+      const chosen = scoreLibrary.records.find(
+        (record) => record.id === startupActiveId,
+      );
+      if (
+        chosen &&
+        navigationEpoch === startupNavigation &&
+        modalEpoch() === startupModal &&
+        state.view === "practice" &&
+        state.section === startupSection &&
+        state.score.id ===
+          (startupSection === "guitar" ? guitarStarterScore : starterScore).id
+      )
+        await openLibraryScore(chosen.id);
+    })
+    .catch((error) => toast(error.message, true));
+}
+export const startupReady = start();
+function refreshSessionAndLibrary() {
+  if (!hosted || state.view === "library") return syncLocalLibrary();
+  return accountClient.initialize({ signal: AbortSignal.timeout(12000) });
+}
+window.addEventListener("focus", () => {
+  if (!state.opening) void refreshSessionAndLibrary().catch(() => {});
+});
+window.addEventListener("pagehide", () => {
+  leavingPage = true;
+  cancelWarmUp();
+  stopLibraryPreview();
+  player.pause();
+  leaveAudio(true);
+  if (!state.opening) rememberPractice();
+});
+window.addEventListener("pageshow", (event) => {
+  leavingPage = false;
+  if (event.persisted && state.view === "audio") render();
+  if (event.persisted && state.view === "practice") scheduleWarmUp();
+});
+document.addEventListener("visibilitychange", scheduleWarmUp);
 if (accountClient) {
   window.addEventListener("pagehide", () => accountClient.clearLocal());
   window.addEventListener("pageshow", (event) => {
-    if (event.persisted)
-      void accountClient
-        .initialize()
-        .then(syncLocalLibrary)
-        .catch(() => {});
+    if (event.persisted) {
+      if (entryId) void openRequested();
+      else void refreshSessionAndLibrary().catch(() => {});
+    }
   });
 }

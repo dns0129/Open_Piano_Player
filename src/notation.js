@@ -38,6 +38,8 @@ import {
 import {
   spellMidi,
   numberedPitch,
+  numberedColumns,
+  numberedDuration,
   planSystems,
 } from "../lib/notation-layout.mjs";
 import { tonalityLabel } from "../lib/score-arrangement.mjs";
@@ -146,7 +148,7 @@ const css = `
 .notation-measure{cursor:pointer}
 .notation-measure-shade{fill:transparent;stroke:none;pointer-events:all;transition:fill .12s}
 .notation-measure.is-current>.notation-measure-shade{fill:#e5f1e9;fill-opacity:.65}
-.notation-measure-label{font:500 11px var(--font-mono,monospace);fill:#69776e;pointer-events:none}
+.notation-measure-label{font:500 12px var(--font-mono,monospace);fill:#536c60;pointer-events:none}
 .notation-hit{fill:transparent;cursor:pointer;outline:none;stroke:none;pointer-events:all;-webkit-tap-highlight-color:transparent}
 .notation-hit:focus-visible{fill:#dbeee6;fill-opacity:.7;stroke:#659c89;stroke-width:1}
 @media (hover:hover){.notation-hit:hover{fill:#dbeee6;fill-opacity:.7;stroke:#659c89;stroke-width:1}}
@@ -160,7 +162,7 @@ const css = `
 .notation-row-label{font:600 12px var(--font-ui,system-ui);fill:#35694f;pointer-events:none}
 .notation-row-label[data-hand=left]{fill:#426782}
 .notation-key-label{font:500 11px var(--font-ui,system-ui);fill:#52665b;pointer-events:none}
-.notation-root[data-mode=numbered] .notation-fingering{font:500 11px var(--font-ui,system-ui);fill:#546f62}
+.notation-root[data-mode=numbered] .notation-fingering{font:500 11px var(--font-ui,system-ui);fill:#527063;paint-order:stroke;stroke:#fffefb;stroke-width:1.6}
 .notation-root[data-mode=staff] .notation-fingering text{fill:#315746;stroke:#fffefb;stroke-width:2;paint-order:stroke}
 @media(prefers-reduced-motion:reduce){.notation-measure-shade{transition:none}}
 .notation-roll-note.is-active{stroke:#244e3b;stroke-width:2;filter:brightness(1.12)}
@@ -242,6 +244,23 @@ function renderSystems(container, score, options, derived) {
       score.measureMap?.length ||
       Math.max(1, Math.ceil(score.durationBeats / barLength));
   const root = document.createElement("div");
+  const numberedHands = ["right", "left"].filter(
+    (hand) =>
+      mode !== "numbered" ||
+      score.source?.kind !== "audio-transcription" ||
+      score.notes.some(
+        (note) =>
+          (note.staff ? note.staff === 2 : note.hand === "left") ===
+          (hand === "left"),
+      ),
+  );
+  if (!numberedHands.length) numberedHands.push("right");
+  const singleMelody =
+    numberedHands.length === 1 &&
+    numberedHands[0] === "right" &&
+    new Set(score.notes.map((n) => n.beat)).size === score.notes.length;
+  const handLabel = (hand) =>
+    singleMelody ? "旋律" : hand === "right" ? "右手" : "左手";
   root.className = "notation-root";
   root.dataset.mode = mode;
   const systemsHost = document.createElement("div");
@@ -256,7 +275,7 @@ function renderSystems(container, score, options, derived) {
           ? "吉他音高卷帘 · 横向为时间，纵向为实际音高。条带长度保留精确时值，点击音符定位。"
           : "钢琴卷帘 · 横向为时间，纵向为实际音高；绿色为右手，蓝色为左手。条带长度保留精确时值，点击音符定位。"
         : mode === "numbered"
-          ? `固定唱名：do re mi fa sol la si = 1 2 3 4 5 6 7（1 = C） · ${tonalityLabel(score)} · ${score.timeSignature.join("/")} · 调号及临时升降音逐音标注；上行为右手，下行为左手，上下点表示八度，下划线表示短时值。点击音符定位。`
+          ? `固定唱名 1 = C · ${tonalityLabel(score)} · ${score.timeSignature.join("/")}。升降号逐音标注，上下点表示八度，下划线表示短时值。点击音符定位。`
           : "高音谱表为右手，低音谱表为左手。点击音符定位，播放位置会沿连续谱面前进。";
     if (options.onSelectNotes)
       help.textContent = "点击谱面选择音符；和弦内的单音也可在下方逐个选择。";
@@ -333,8 +352,103 @@ function renderSystems(container, score, options, derived) {
   const segments =
     mode === "roll" ? null : (derived.segments ??= createSegmentReader(score));
 
-  // Keep octave dots and subdivision strokes between stacked chord tones.
-  const chordStep = showNoteNames ? 58 : 48;
+  const columnCache = (derived.columns ??= new Map());
+  function columns(index) {
+    if (!columnCache.has(index))
+      columnCache.set(
+        index,
+        numberedColumns(
+          numberedHands.flatMap((hand) => segments(index, hand)),
+          scoreKeySignature(score, index),
+        ),
+      );
+    return columnCache.get(index);
+  }
+  const sortedPitches = (segment) =>
+    [...new Map(segment.notes.map((n) => [n.midi, n])).values()].sort(
+      (a, b) => a.midi - b.midi,
+    );
+  const strokes = (engraving) =>
+    Math.max(
+      0,
+      Math.round(Math.log2(dotFactor(engraving.dots) / engraving.printedBeats)),
+    );
+  // Use one spacing per hand so neighbouring short chords can share beams.
+  // Reserve the actual marks between adjacent digits, including low dots
+  // below subdivisions, high dots, fingerings and ties across measures.
+  function chordSpacing(segment, key) {
+    const pitches = sortedPitches(segment);
+    if (pitches.length < 2) return 0;
+    const lines = strokes(notationDuration(segment.duration, segment.rhythm));
+    let spacing = 30;
+    for (let j = 1; j < pitches.length; j++) {
+      const lower = pitches[j - 1],
+        upper = pitches[j];
+      const above = Math.max(
+        0,
+        numberedPitch(lower.midi, key, lower.pitch).octave,
+      );
+      const below = Math.max(
+        0,
+        -numberedPitch(upper.midi, key, upper.pitch).octave,
+      );
+      const span = chain(lower);
+      const tie =
+        (span?.start ?? lower.beat) < segment.beat - 0.001 ||
+        (span?.end ?? lower.beat + lower.duration) >
+          segment.beat + segment.duration + 0.001;
+      const top = Math.max(
+        20 + 5 * above,
+        fingerAt(lower, segment.beat) ? 32 : 0,
+        tie ? 42 : 0,
+      );
+      const bottom = showNoteNames
+        ? 40
+        : lines * 4 + (below ? 4 + 5 * below : 2);
+      spacing = Math.max(spacing, top + bottom + 5);
+    }
+    return spacing;
+  }
+  // A held note should stay on its row when a lower finger lifts or
+  // joins a chord. Shift whole stacks within the existing system height,
+  // stopping at a rest, a new attack or conflicting row requirements.
+  function numberedLifts(events, maxChord) {
+    const lifts = new Map();
+    if (maxChord < 2) return lifts;
+    let run = [],
+      previous = [],
+      offset = 0,
+      bottom = 0,
+      top = 0;
+    function finish() {
+      for (const [segment, start] of run)
+        if (start > bottom) lifts.set(segment, start - bottom);
+      run = [];
+      offset = bottom = top = 0;
+    }
+    for (const event of events) {
+      const pitches = sortedPitches(event);
+      const shifts = new Set();
+      pitches.forEach((note, i) => {
+        const j = previous.findIndex((before) => sameTie(before, note));
+        if (j >= 0) shifts.add(j - i);
+      });
+      const start = offset + (shifts.values().next().value ?? 0);
+      if (
+        shifts.size !== 1 ||
+        Math.max(top, start + pitches.length) - Math.min(bottom, start) >
+          maxChord
+      )
+        finish();
+      else offset = start;
+      bottom = Math.min(bottom, offset);
+      top = Math.max(top, offset + pitches.length);
+      run.push([event, offset]);
+      previous = pitches;
+    }
+    finish();
+    return lifts;
+  }
   function systemDimensions(system) {
     if (mode === "roll") {
       const start = system.bars[0].start,
@@ -347,8 +461,17 @@ function renderSystems(container, score, options, derived) {
       return { low, high, height: (high - low + 1) * 9 + 50 };
     }
     if (mode === "numbered") {
-      const rows = ["right", "left"].map((hand) => {
+      const rows = numberedHands.map((hand) => {
         const events = system.bars.flatMap((bar) => segments(bar.index, hand));
+        const chordStep = Math.max(
+          30,
+          ...system.bars.flatMap((bar) => {
+            const key = scoreKeySignature(score, bar.index);
+            return segments(bar.index, hand).map((event) =>
+              chordSpacing(event, key),
+            );
+          }),
+        );
         const maxChord = Math.max(
           1,
           ...events.map(
@@ -356,7 +479,7 @@ function renderSystems(container, score, options, derived) {
           ),
         );
         const tupletLevels = Math.max(
-          1,
+          0,
           ...events.map(
             (event) =>
               descriptorTuplets(notationDuration(event.duration, event.rhythm))
@@ -364,13 +487,24 @@ function renderSystems(container, score, options, derived) {
           ),
         );
         return {
+          chordStep,
+          lifts: numberedLifts(events, maxChord),
           chordHeight: (maxChord - 1) * chordStep,
-          clearance: (tupletLevels - 1) * 17 + (hasEffects ? 24 : 0),
+          clearance: tupletLevels * 17 + (hasEffects ? 20 : 0),
         };
       });
-      const upper = 64 + rows[0].chordHeight + rows[0].clearance;
-      const lower = upper + 78 + rows[1].chordHeight + rows[1].clearance;
-      return { rows, baselines: [upper, lower], height: lower + 44 };
+      const baselines = [];
+      let y = 58;
+      for (const row of rows) {
+        y += row.chordHeight + row.clearance;
+        baselines.push(y);
+        y += showNoteNames ? 85 : 69;
+      }
+      return {
+        rows,
+        baselines,
+        height: baselines.at(-1) + (showNoteNames ? 52 : 42),
+      };
     }
     const upper = system.bars.flatMap((i) =>
         segments(i.index, "right").flatMap((s) => s.notes),
@@ -753,9 +887,12 @@ function renderSystems(container, score, options, derived) {
     const allRight = [],
       allLeft = [],
       rendered = [];
+    let addedWidth = 0;
     for (let position = 0; position < system.bars.length; position++) {
       const info = system.bars[position],
         group = context.openGroup("notation-measure", `measure-${info.index}`);
+      info.x += addedWidth;
+      info.endX += addedWidth;
       const top = new Stave(info.x, topY, info.width)
           .setBegBarType(Barline.type.NONE)
           .setEndBarType(Barline.type.NONE),
@@ -787,10 +924,41 @@ function renderSystems(container, score, options, derived) {
       const noteStartX =
         Math.max(top.getNoteStartX(), bottom.getNoteStartX()) +
         (position ? 8 : 0);
-      top.setNoteStartX(noteStartX);
-      bottom.setNoteStartX(noteStartX);
-      top.setContext(context).draw();
-      bottom.setContext(context).draw();
+      top.setNoteStartX(noteStartX).setContext(context);
+      bottom.setNoteStartX(noteStartX).setContext(context);
+      const right = makeVoice(info, "right", top),
+        left = makeVoice(info, "left", bottom);
+      // Tick contexts are local. StaveNote adds its stave's absolute noteStartX exactly once.
+      new Formatter()
+        .joinVoices([right.voice])
+        .joinVoices([left.voice])
+        .formatToStave([right.voice, left.voice], top);
+      // VexFlow may need more than the estimated width for accidentals,
+      // displaced chord heads, rests or fingering. Keep its tick spacing.
+      // Widen the stave before drawing, then move any later bars with it.
+      if (!options.editGrid) {
+        let end = info.endX;
+        for (const { note } of [...right.objects, ...left.objects]) {
+          const metrics = note.getMetrics();
+          end = Math.max(
+            end,
+            note.getNoteHeadEndX() +
+              metrics.rightDisplacedHeadPx +
+              metrics.modRightPx +
+              8,
+          );
+        }
+        const extra = Math.ceil(end - info.endX);
+        if (extra > 0) {
+          info.width += extra;
+          info.endX += extra;
+          addedWidth += extra;
+          top.setWidth(info.width).setNoteStartX(noteStartX);
+          bottom.setWidth(info.width).setNoteStartX(noteStartX);
+        }
+      }
+      top.draw();
+      bottom.draw();
       if (position === 0) {
         new StaveConnector(top, bottom)
           .setType("brace")
@@ -801,13 +969,6 @@ function renderSystems(container, score, options, derived) {
           .setContext(context)
           .draw();
       }
-      const right = makeVoice(info, "right", top),
-        left = makeVoice(info, "left", bottom);
-      // Tick contexts are local. StaveNote adds its stave's absolute noteStartX exactly once.
-      new Formatter()
-        .joinVoices([right.voice])
-        .joinVoices([left.voice])
-        .formatToStave([right.voice, left.voice], top);
       const gridLeft = noteStartX + 14,
         gridRight = info.endX - 18;
       if (options.editGrid) {
@@ -884,6 +1045,10 @@ function renderSystems(container, score, options, derived) {
     }
     drawStaffTies(allRight, context, system);
     drawStaffTies(allLeft, context, system);
+    if (addedWidth) {
+      system.width += addedWidth;
+      sizeSystem(system);
+    }
     const svg = system.host.querySelector("svg");
     system.svg = svg;
     svg.setAttribute("viewBox", `0 0 ${system.width} ${height}`);
@@ -900,6 +1065,28 @@ function renderSystems(container, score, options, derived) {
     // glyphs cannot intercept a note click and redirect it to its bar's start.
     const hitLayer = svgElement("g", { class: "notation-hit-layer" });
     svg.append(hitLayer);
+    // Partition each hand at the midpoint between neighbouring heads.
+    // A later transparent button must never cover the preceding note.
+    for (const hand of [allRight, allLeft]) {
+      const centers = hand.map(
+        ({ note }) => (note.getNoteHeadBeginX() + note.getNoteHeadEndX()) / 2,
+      );
+      const radius = scrollable && layoutWidth < 560 ? 22 : 15;
+      hand.forEach((item, i) => {
+        const x = centers[i];
+        item.center = x;
+        item.left = Math.max(
+          item.info.x,
+          x - radius,
+          i ? (centers[i - 1] + x) / 2 : -Infinity,
+        );
+        item.right = Math.min(
+          item.info.endX,
+          x + radius,
+          i + 1 < centers.length ? (x + centers[i + 1]) / 2 : Infinity,
+        );
+      });
+    }
     for (const item of rendered) {
       const ys = item.note.getYs(),
         x = item.note.getAbsoluteX(),
@@ -973,13 +1160,11 @@ function renderSystems(container, score, options, derived) {
         );
       }
       if (attacks.some((n) => effectLabels(n).length)) svg.append(marks);
-      const headCenter =
-        (item.note.getNoteHeadBeginX() + item.note.getNoteHeadEndX()) / 2;
       const hit = svgElement("rect", {
         "data-hand": item.hand,
-        x: headCenter - 14.5,
+        x: item.left,
         y,
-        width: 29,
+        width: Math.max(1, item.right - item.left),
         height: Math.max(43, Math.max(...ys) - y + 20),
         rx: 4,
       });
@@ -989,7 +1174,7 @@ function renderSystems(container, score, options, derived) {
       if (noteGroup) noteGroup.style.pointerEvents = "none";
       item.info.anchors.push({
         beat: item.beat,
-        x: headCenter,
+        x: item.center,
         priority: item.pitches.length ? (item.hand === "right" ? 2 : 1) : 0,
       });
     }
@@ -1024,7 +1209,7 @@ function renderSystems(container, score, options, derived) {
     const arc = (x1, y1, x2, y2) =>
       svg.append(
         svgElement("path", {
-          d: `M ${x1} ${y1 - 29} Q ${(x1 + x2) / 2} ${Math.min(y1, y2) - 44} ${x2} ${y2 - 29}`,
+          d: `M ${x1} ${y1 - 35} Q ${(x1 + x2) / 2} ${Math.min(y1, y2) - 49} ${x2} ${y2 - 35}`,
           fill: "none",
           stroke: "#637c68",
           "stroke-width": 1.1,
@@ -1055,13 +1240,13 @@ function renderSystems(container, score, options, derived) {
           (chain(p)?.end ?? p.beat + p.duration) >
           scoreMeasureBounds(score, system.lastMeasure).end + 0.001
         )
-          arc(last.x + 8, p.y, system.width - 17, p.y);
+          arc(last.x + 8, p.y, system.bars.at(-1).endX, p.y);
   }
   function drawNumbered(system) {
     const { rows, baselines, height } = system.dimensions;
     const svg = svgElement("svg", {
       viewBox: `0 0 ${system.width} ${height}`,
-      "aria-label": `第 ${system.firstMeasure + 1} 至 ${system.lastMeasure + 1} 小节连续双手简谱`,
+      "aria-label": `第 ${system.firstMeasure + 1} 至 ${system.lastMeasure + 1} 小节${numberedHands.length === 1 ? handLabel(numberedHands[0]) : "双手"}简谱`,
     });
     system.host.append(svg);
     const events = { right: [], left: [] };
@@ -1073,31 +1258,25 @@ function renderSystems(container, score, options, derived) {
       const key = scoreKeySignature(score, info.index),
         keyChange =
           info.index > 0 && key !== scoreKeySignature(score, info.index - 1);
-      if (position === 0 || keyChange)
+      if (info.index === 0 || keyChange)
         group.append(
           svgElement(
             "text",
             {
-              x: info.x + 5,
-              y: 35,
+              x: info.x + (position ? 36 : 5),
+              y: position ? 14 : 34,
               "font-size": 11,
               class: "notation-key-label",
             },
             "1 = C",
           ),
         );
-      const musicStart = info.x + (position ? (keyChange ? 58 : 10) : 45),
-        musicEnd = info.endX - 12,
-        span = Math.max(20, musicEnd - musicStart - 17);
-      const xAtBeat = (beat) =>
-        musicStart + 9 + ((beat - info.start) / info.length) * span;
+      const spacing = columns(info.index);
+      const xAtBeat = (beat) => spacing.position(beat, info);
       const anchors = new Map([[info.start, xAtBeat(info.start)]]);
-      for (const [hand, row] of [
-        ["right", 0],
-        ["left", 1],
-      ]) {
+      for (const [row, hand] of numberedHands.entries()) {
         const baseline = baselines[row],
-          { chordHeight } = rows[row];
+          { chordHeight, chordStep, lifts } = rows[row];
         group.append(
           svgElement("line", {
             x1: info.endX,
@@ -1119,16 +1298,21 @@ function renderSystems(container, score, options, derived) {
         const groupAt = (beat) =>
           Math.floor((beat - info.start + RHYTHM_EPSILON) / beatGroup);
         let previous;
-        for (const segment of segments(info.index, hand)) {
+        const parts = segments(info.index, hand);
+        // Adjacent notes share a boundary, even in a run of short values.
+        const edge = (i) => {
+          if (i === 0) return info.x + info.prefix;
+          if (i === parts.length) return info.endX;
+          const next = xAtBeat(parts[i].beat);
+          return next - Math.min(18, (next - xAtBeat(parts[i - 1].beat)) / 2);
+        };
+        for (const [partIndex, segment] of parts.entries()) {
           const engraving = notationDuration(segment.duration, segment.rhythm);
-          const x = xAtBeat(segment.beat),
-            durationWidth = Math.max(
-              24,
-              (segment.duration / info.length) * span,
-            );
-          const pitches = [
-            ...new Map(segment.notes.map((n) => [n.midi, n])).values(),
-          ].sort((a, b) => a.midi - b.midi);
+          const written = numberedDuration(engraving);
+          const x = xAtBeat(segment.beat);
+          const pitches = sortedPitches(segment);
+          const lift = (lifts.get(segment) ?? 0) * chordStep;
+          const baseY = baseline - lift;
           const labels = [
             ...new Set(
               pitches
@@ -1143,7 +1327,11 @@ function renderSystems(container, score, options, derived) {
                 "text",
                 {
                   x,
-                  y: baseline - (pitches.length - 1) * chordStep - 42,
+                  y:
+                    baseY -
+                    (pitches.length - 1) * chordStep -
+                    42 -
+                    descriptorTuplets(engraving).length * 17,
                   "font-size": 11,
                   "text-anchor": "middle",
                   fill: "#52714e",
@@ -1161,7 +1349,7 @@ function renderSystems(container, score, options, derived) {
                 class: "notation-note-glow",
                 "data-hand": hand,
                 x: x - 14,
-                y: baseline - stack - 28,
+                y: baseY - stack - 28,
                 width: 28,
                 height: stack + 42,
                 rx: 10,
@@ -1170,10 +1358,10 @@ function renderSystems(container, score, options, derived) {
             : null;
           if (glow) group.append(glow);
           const hit = svgElement("rect", {
-            x: x - 14,
-            y: baseline - stack - 32,
-            width: Math.max(27, durationWidth - 3),
-            height: stack + 57,
+            x: edge(partIndex),
+            y: baseY - stack - 32,
+            width: edge(partIndex + 1) - edge(partIndex),
+            height: stack + lift + 57,
             rx: 4,
           });
           group.append(hit);
@@ -1192,13 +1380,14 @@ function renderSystems(container, score, options, derived) {
             previous &&
             pitches.length &&
             pitches.length === previous.size &&
+            lift === previous.lift &&
             groupAt(segment.beat) === groupAt(previous.beat) &&
             !descriptorTuplets(engraving).length &&
             !previous.tuplet;
           events[hand].push(event);
           measureEvents.push(event);
           (pitches.length ? pitches : [null]).forEach((note, j) => {
-            const y = baseline - j * chordStep,
+            const y = baseY - j * chordStep,
               p = note ? numberedPitch(note.midi, key, note.pitch) : null;
             group.append(
               svgElement(
@@ -1220,7 +1409,7 @@ function renderSystems(container, score, options, derived) {
                   "text",
                   {
                     x: x + 10,
-                    y: y - 24,
+                    y: y - 23,
                     "text-anchor": "middle",
                     class: "notation-fingering",
                     "font-family": "Arial,sans-serif",
@@ -1249,14 +1438,7 @@ function renderSystems(container, score, options, derived) {
                   symbol(p.accidental),
                 ),
               );
-            const underlineCount = Math.max(
-              0,
-              Math.round(
-                Math.log2(
-                  1 / (engraving.printedBeats / dotFactor(engraving.dots)),
-                ),
-              ),
-            );
+            const underlineCount = strokes(engraving);
             if (p?.octave)
               for (let k = 0; k < Math.min(4, Math.abs(p.octave)); k++)
                 group.append(
@@ -1288,19 +1470,15 @@ function renderSystems(container, score, options, derived) {
               beams[j].push(line);
               group.append(line);
             }
-            for (let dot = 0; dot < engraving.dots; dot++)
+            for (let dot = 0; dot < written.dots; dot++)
               group.append(
                 svgElement("circle", {
                   cx:
-                    x +
-                    ((Math.max(
-                      0,
-                      engraving.printedBeats / dotFactor(engraving.dots) - 1,
-                    ) *
-                      segment.duration) /
-                      engraving.printedBeats /
-                      info.length) *
-                      span +
+                    xAtBeat(
+                      segment.beat +
+                        ((written.length - 1) * segment.duration) /
+                          engraving.printedBeats,
+                    ) +
                     13 +
                     dot * 5,
                   cy: y - 8,
@@ -1310,40 +1488,35 @@ function renderSystems(container, score, options, derived) {
                   class: "notation-duration-dot",
                 }),
               );
-            if (engraving.printedBeats / dotFactor(engraving.dots) >= 2)
-              for (
-                let k = 1;
-                k < engraving.printedBeats / dotFactor(engraving.dots);
-                k++
-              )
-                group.append(
-                  svgElement(
-                    "text",
-                    {
-                      x:
-                        x +
-                        ((k * segment.duration) /
-                          engraving.printedBeats /
-                          info.length) *
-                          span,
-                      y,
-                      class: "notation-pitch",
-                      "font-size": 18,
-                      "text-anchor": "middle",
-                    },
-                    "—",
-                  ),
-                );
+            for (let k = 1; k < written.length; k++)
+              group.append(
+                svgElement(
+                  "text",
+                  {
+                    x: xAtBeat(
+                      segment.beat +
+                        (k * segment.duration) / engraving.printedBeats,
+                    ),
+                    y,
+                    class: note
+                      ? "notation-pitch"
+                      : "notation-pitch notation-rest",
+                    "font-size": note ? 18 : 25,
+                    "text-anchor": "middle",
+                  },
+                  note ? "—" : "0",
+                ),
+              );
             if (showNoteNames && note)
               group.append(
                 svgElement(
                   "text",
                   {
                     x,
-                    y: y + 28,
+                    y: y + 37,
                     "font-size": 9,
                     "text-anchor": "middle",
-                    fill: "#9aa69c",
+                    fill: "#536c60",
                     "pointer-events": "none",
                   },
                   midiName(note.midi, key < 0),
@@ -1354,6 +1527,7 @@ function renderSystems(container, score, options, derived) {
           previous = {
             beat: segment.beat,
             size: pitches.length,
+            lift,
             beams,
             tuplet: descriptorTuplets(engraving).length,
           };
@@ -1408,22 +1582,19 @@ function renderSystems(container, score, options, derived) {
         .map(([beat, x]) => ({ beat, x }));
       info.anchors.push({ beat: info.end, x: info.endX - 2 });
     }
-    for (const [hand, row] of [
-      ["right", 0],
-      ["left", 1],
-    ])
+    for (const [row, hand] of numberedHands.entries())
       svg.append(
         svgElement(
           "text",
           {
-            x: 20,
+            x: system.bars[0].x + 4,
             y: baselines[row] - 5,
             "data-hand": hand,
             "font-size": 11,
             fill: "#8c978d",
             class: "notation-row-label",
           },
-          hand === "right" ? "右手" : "左手",
+          handLabel(hand),
         ),
       );
     drawNumberedTies(events.right, svg, system);
@@ -1691,6 +1862,20 @@ function renderSystems(container, score, options, derived) {
     system.host.style.minHeight = "0";
     update(system);
   }
+  function sizeSystem(system) {
+    const { host } = system;
+    host.style.aspectRatio = `${system.width} / ${system.dimensions.height}`;
+    if (!scrollable || layoutWidth / system.width >= MIN_FIT) return;
+    system.displayWidth = Math.ceil(system.width * MIN_FIT * zoom);
+    host.style.width = `${system.displayWidth}px`;
+    if (!system.row) {
+      const row = document.createElement("div");
+      row.className = "notation-row";
+      host.replaceWith(row);
+      row.append(host);
+      system.row = row;
+    }
+  }
   function rebuild() {
     if (destroyed) return;
     visibilityObserver?.disconnect();
@@ -1705,6 +1890,7 @@ function renderSystems(container, score, options, derived) {
       : available;
     systems = planSystems(score, layoutWidth, mode, {
       compact: scrollable && layoutWidth < 560,
+      numberedWidth: (index) => columns(index).width,
     });
     measures = [];
     systemsHost.replaceChildren();
@@ -1736,22 +1922,14 @@ function renderSystems(container, score, options, derived) {
       host.dataset.system = system.index;
       host.dataset.firstMeasure = system.firstMeasure;
       host.dataset.lastMeasure = system.lastMeasure;
-      host.style.aspectRatio = `${system.width} / ${system.dimensions.height}`;
       system.host = host;
       system.drawn = false;
       system.cursor = null;
       system.row = null;
       system.rowTarget = 0;
-      if (scrollable && layoutWidth / system.width < MIN_FIT) {
-        system.displayWidth = Math.round(system.width * MIN_FIT * zoom);
-        system.viewWidth = available;
-        host.style.width = `${system.displayWidth}px`;
-        const row = document.createElement("div");
-        row.className = "notation-row";
-        row.append(host);
-        system.row = row;
-        systemsHost.append(row);
-      } else systemsHost.append(host);
+      system.viewWidth = available;
+      systemsHost.append(host);
+      sizeSystem(system);
       for (const info of system.bars) {
         info.system = system;
         info.group = null;
@@ -1947,7 +2125,7 @@ function renderSystems(container, score, options, derived) {
           notes: system.editNotes,
         }));
     },
-    setBeat(beat) {
+    setBeat(beat, { reveal = false } = {}) {
       if (destroyed) return;
       beatNow = Math.max(0, Math.min(score.durationBeats, Number(beat) || 0));
       const index = Math.min(
@@ -1959,7 +2137,9 @@ function renderSystems(container, score, options, derived) {
       if (previous && previous.system !== info.system) update(previous.system);
       paint(info.system);
       update(info.system);
-      if (index !== currentIndex && options.autoScroll !== false) follow(info);
+      if (reveal) followHold = 0;
+      if ((reveal || index !== currentIndex) && options.autoScroll !== false)
+        follow(info);
       currentIndex = index;
     },
     destroy() {

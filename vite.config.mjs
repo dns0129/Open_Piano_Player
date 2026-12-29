@@ -1,5 +1,18 @@
 import { defineConfig } from "vite";
+import { copyStoreAssets } from "./scripts/store-assets.mjs";
+const hosted = process.env.VITE_HOSTED_SITE === "1";
 export default defineConfig({
+  plugins: hosted
+    ? [
+        {
+          name: "qinban-store-assets",
+          apply: "build",
+          writeBundle(options) {
+            return copyStoreAssets(options.dir);
+          },
+        },
+      ]
+    : [],
   worker: { format: "es" },
   server: {
     proxy: {
@@ -7,8 +20,9 @@ export default defineConfig({
     },
   },
   build: {
-    ...(process.env.VITE_HOSTED_SITE === "1"
+    ...(hosted
       ? {
+          copyPublicDir: false,
           rollupOptions: {
             input: [
               "commercial.html",

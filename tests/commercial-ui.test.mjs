@@ -37,7 +37,7 @@ async function until(fn) {
   }
   throw Error("DOM condition not reached");
 }
-async function open(t, name, handler) {
+async function open(t, name, handler, setup) {
   const bundle = await build({
       entryPoints: ["src/commercial/" + name + ".js"],
       bundle: true,
@@ -78,7 +78,7 @@ async function open(t, name, handler) {
             ? quota
             : path.endsWith("/source-groups")
               ? { groups: [] }
-              : path.endsWith("/recognition/jobs")
+              : path.includes("/recognition/jobs")
                 ? { jobs: [] }
                 : path.endsWith("/feedback")
                   ? { feedback: [] }
@@ -90,6 +90,7 @@ async function open(t, name, handler) {
     });
   };
   t.after(() => window.close());
+  setup?.(window);
   window.eval(
     bundle.outputFiles.find((x) => x.path.endsWith(".js"))?.text ||
       bundle.outputFiles[0].text,
@@ -268,6 +269,7 @@ test("commercial offline handler never intercepts private API data or stores res
   const source = await readFile("public/commercial-sw.js", "utf8"),
     handlers = {};
   const context = {
+    crypto: webcrypto,
     self: {
       addEventListener: (name, fn) => (handlers[name] = fn),
       skipWaiting: async () => {},
@@ -305,7 +307,26 @@ test("commercial offline handler never intercepts private API data or stores res
   const offline = await response;
   assert.equal(offline.status, 503);
   assert.equal(offline.headers.get("cache-control"), "no-store");
-  assert.match(await offline.text(), /重新连接琴伴/);
+  const html = await offline.text();
+  assert.match(html, /重新连接琴伴/);
+  const { document } = new JSDOM(html).window;
+  const script = document.querySelector("script");
+  const policy = offline.headers.get("content-security-policy");
+  assert.ok(
+    script.nonce && policy.includes(`script-src 'nonce-${script.nonce}'`),
+  );
+  assert.ok(!policy.includes("unsafe-inline"));
+  let reloads = 0;
+  vm.runInNewContext(script.textContent, {
+    document,
+    location: {
+      reload() {
+        reloads++;
+      },
+    },
+  });
+  document.querySelector("button").click();
+  assert.equal(reloads, 1);
 });
 
 test("private scores switch layout and rename inline with cancel, validation and retry", async (t) => {
@@ -319,21 +340,29 @@ test("private scores switch layout and rename inline with cancel, validation and
   };
   const calls = [],
     keys = [];
-  const w = await open(t, "home", (path, options) => {
-    if (path.startsWith("/api/v1/library/entries?"))
-      return Response.json({ records: [record] });
-    if (path.endsWith("/rename")) {
-      calls.push(JSON.parse(options.body));
-      keys.push(options.headers["Idempotency-Key"]);
-      if (calls.length === 1)
-        return Response.json({ message: "保存失败，请重试" }, { status: 503 });
-      return Response.json({
-        ...record,
-        title: calls.at(-1).title,
-        revision: 3,
-      });
-    }
-  });
+  const w = await open(
+    t,
+    "home",
+    (path, options) => {
+      if (path.startsWith("/api/v1/library/entries?"))
+        return Response.json({ records: [record] });
+      if (path.endsWith("/rename")) {
+        calls.push(JSON.parse(options.body));
+        keys.push(options.headers["Idempotency-Key"]);
+        if (calls.length === 1)
+          return Response.json(
+            { message: "保存失败，请重试" },
+            { status: 503 },
+          );
+        return Response.json({
+          ...record,
+          title: calls.at(-1).title,
+          revision: 3,
+        });
+      }
+    },
+    (win) => win.history.replaceState(null, "", "#library"),
+  );
   const $ = (s) => w.document.querySelector(s);
   await until(() => $("[data-rename]"));
   assert.equal($(".score-shelf").dataset.shelfMode, "grid");
@@ -341,12 +370,14 @@ test("private scores switch layout and rename inline with cancel, validation and
   assert.equal(w.localStorage.getItem("qinban-library-layout"), "list");
   $("[data-rename]").click();
   let input = $(".shelf-edit input");
+  assert.equal($("#score-search").disabled, true);
   assert.equal(w.document.activeElement, input);
   assert.equal(input.selectionEnd, record.title.length);
   input.dispatchEvent(
     new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
   );
   assert.equal($(".shelf-edit"), null);
+  assert.equal($("#score-search").disabled, false);
   $("[data-rename]").click();
   input = $(".shelf-edit input");
   function type(value) {
@@ -377,4 +408,117 @@ test("private scores switch layout and rename inline with cancel, validation and
     { title: "练习 <A>", expectedRevision: 2 },
   ]);
   assert.equal($(".score-shelf").dataset.shelfMode, "list");
+});
+test("an identity notification clears old titles and loads the new library without an extra focus event", async (t) => {
+  let owner = user,
+    channel;
+  const calls = [];
+  const w = await open(
+    t,
+    "home",
+    (path) => {
+      if (path.endsWith("/session")) return Response.json(owner);
+      if (path.startsWith("/api/v1/library/entries?")) {
+        calls.push(owner.user.id);
+        return Response.json({
+          records: [
+            {
+              entryId: "one",
+              documentId: "s",
+              title: "私有-" + owner.user.id,
+              revision: 1,
+              instrument: "piano",
+            },
+          ],
+        });
+      }
+    },
+    (win) => {
+      win.history.replaceState(null, "", "#library");
+      win.BroadcastChannel = class {
+        constructor() {
+          channel = this;
+        }
+      };
+    },
+  );
+  const title = () => w.document.querySelector(".shelf-title h3")?.textContent;
+  await until(() => title() === "私有-" + user.user.id);
+  owner = {
+    ...user,
+    user: { ...user.user, id: "other", email: "other@example.test" },
+  };
+  channel.onmessage();
+  assert.doesNotMatch(w.document.body.textContent, new RegExp(user.user.id));
+  await until(() => title() === "私有-other");
+  assert.deepEqual(calls, [user.user.id, "other"]);
+});
+test("discovery defers private requests and retains the search toolbar while the latest result is pending", async (t) => {
+  let pending;
+  const calls = [];
+  const w = await open(t, "home", async (path) => {
+    if (
+      path.includes("/library/entries") ||
+      path.endsWith("/feedback") ||
+      path.includes("/recognition/jobs")
+    )
+      calls.push(path);
+    if (path.includes("q=old"))
+      return new Promise((resolve) => {
+        pending = resolve;
+      });
+    if (path.includes("q=new")) return Response.json({ records: [] });
+    if (path.includes("/library/entries"))
+      return Response.json({
+        records: [
+          {
+            entryId: "fine",
+            title: "练习",
+            instrument: "piano",
+            revision: 1,
+            documentId: "s",
+          },
+        ],
+      });
+  });
+  assert.deepEqual(calls, []);
+  const $ = (s) => w.document.querySelector(s);
+  $(".discover-scroll").scrollTop = 456;
+  w.location.hash = "#library";
+  await until(() => $("[data-rename]"));
+  assert.equal($(".discover-scroll").scrollTop, 0);
+  assert.equal(calls.length, 3);
+  const input = $("#score-search"),
+    methods = $(".shelf-switch");
+  methods.querySelector("[data-layout-choice=list]").click();
+  function type(value) {
+    input.value = value;
+    input.dispatchEvent(new w.Event("input", { bubbles: true }));
+  }
+  type("old");
+  await until(() => pending);
+  type("new");
+  await until(() => $("[data-library]").textContent.includes("没有找到"));
+  pending(
+    Response.json({
+      records: [
+        {
+          entryId: "old",
+          title: "过期结果",
+          documentId: "old",
+          instrument: "piano",
+          revision: 1,
+        },
+      ],
+    }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal($(".shelf-switch"), methods);
+  assert.equal($("#score-search"), input);
+  assert.equal($(".shelf-item"), null);
+  type("");
+  await until(() => $("[data-rename]"));
+  assert.equal($(".score-shelf").dataset.shelfMode, "list");
+  $("[data-home]").click();
+  assert.equal($(".discover-scroll").scrollTop, 456);
 });

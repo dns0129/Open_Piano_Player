@@ -3,14 +3,18 @@
 const STORAGE_KEY = "qinban-practice-memory-v1";
 const LIMIT = 80;
 
-export function createPracticeMemory({ persist = true, storage } = {}) {
+export function createPracticeMemory({
+  persist = true,
+  storage,
+  key = STORAGE_KEY,
+} = {}) {
   let entries = {};
   // Ids already reopened in this visit: the "welcome back" notice shows once.
   const announced = new Set();
   if (persist) {
     try {
       storage ??= globalThis.localStorage;
-      const saved = JSON.parse(storage.getItem(STORAGE_KEY));
+      const saved = JSON.parse(storage.getItem(key));
       if (saved && typeof saved === "object" && !Array.isArray(saved))
         entries = saved;
     } catch {
@@ -20,12 +24,16 @@ export function createPracticeMemory({ persist = true, storage } = {}) {
   const write = () => {
     if (!persist) return;
     try {
-      storage.setItem(STORAGE_KEY, JSON.stringify(entries));
+      storage.setItem(key, JSON.stringify(entries));
     } catch {
       /* Private mode or a full quota: keep the in-memory copy. */
     }
   };
   return {
+    clear() {
+      entries = {};
+      announced.clear();
+    },
     /** Saved state that still fits `score`, or null. */
     recall(score) {
       const entry = score?.id && entries[score.id];

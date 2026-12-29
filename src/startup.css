@@ -1,0 +1,57 @@
+/* This content is native HTML. A failed script must still leave a way back. */
+html:has(.app-startup),
+body:has(.app-startup) {
+  margin: 0;
+  background: #fffefb;
+}
+.app-startup {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-items: center;
+  justify-content: center;
+  font:
+    500 16px/1.5 -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    sans-serif;
+  color: #214d3e;
+}
+.app-startup p {
+  margin: 0;
+}
+.app-startup a {
+  display: inline-flex;
+  min-height: 44px;
+  padding-inline: 24px;
+  align-items: center;
+  border-radius: 22px;
+  color: white;
+  background: #214d3e;
+  text-decoration: none;
+  animation: startup-retry 0s 6s backwards;
+}
+.app-startup a:focus-visible {
+  outline: 3px solid #187868;
+  outline-offset: 4px;
+}
+@keyframes startup-retry {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .app-startup img {
+    animation: startup-pulse 1.5s ease-in-out infinite alternate;
+  }
+  @keyframes startup-pulse {
+    to {
+      opacity: 0.66;
+    }
+  }
+}

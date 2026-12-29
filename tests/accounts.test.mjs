@@ -186,6 +186,15 @@ test("account and private-library real PostgreSQL integration", async (t) => {
       );
       assert.equal((await library.list(owner)).records.length, 1);
       assert.equal((await library.list(other)).records[0].title, "B的独立副本");
+      assert.deepEqual(
+        (await library.list(owner, { recent: true, query: "B的独立" })).records,
+        [],
+      );
+      assert.equal(
+        (await library.list(other, { recent: true, query: "b的独立" })).records
+          .length,
+        1,
+      );
       await assert.rejects(
         library.read(other, entry.summary.entryId),
         (e) => e.status === 404,

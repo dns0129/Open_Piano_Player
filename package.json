@@ -31,6 +31,7 @@
     "cloud:prepare": "node scripts/prepare-cloud-library.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.accounts.json",
     "lint": "node scripts/lint.mjs",
+    "check:store": "npm run build:hosted && node scripts/check-store-app.mjs",
     "format": "node scripts/format.mjs",
     "format:check": "node scripts/format.mjs --check",
     "check": "npm run recognition:versions && npm run recognition:release && npm run typecheck && npm run lint && npm run format:check && npm test && npm run scores:verify",

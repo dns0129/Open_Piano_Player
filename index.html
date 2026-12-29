@@ -2,16 +2,16 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
     <meta name="theme-color" content="#214d3e" />
     <meta
       name="description"
-      content="琴伴：让每一次钢琴练习，都有谱可循。有声钢琴乐谱、简谱、变速与片段练习。"
+      content="琴伴提供有声钢琴谱、简谱、变速与片段练习，也可以将录音转为简谱或五线谱。"
     />
-    <link rel="preload" as="font" type="font/woff2" crossorigin href="/src/fonts/Bravura.woff2" />
-    <link rel="preload" as="font" type="font/woff2" crossorigin href="/src/fonts/Academico.woff2" />
-    <link rel="preload" as="font" type="font/woff2" crossorigin href="/src/fonts/AcademicoBold.woff2" />
-    <title>琴伴 · 钢琴练习室</title>
+    <title>琴伴 · 发现乐谱</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/app.webmanifest" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -19,9 +19,16 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="琴伴" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="stylesheet" href="/src/startup.css" />
   </head>
   <body>
-    <div id="app"></div>
-    <script type="module" src="/src/app.js"></script>
+    <div id="app">
+      <main class="app-startup">
+        <img src="/favicon.svg" width="52" height="52" alt="" />
+        <p role="status">正在载入琴伴…</p>
+        <a href="">重新加载</a>
+      </main>
+    </div>
+    <script type="module" src="/src/entry.js"></script>
   </body>
 </html>

@@ -119,6 +119,67 @@ test("a phone-width practice score never shrinks a dense bar below the readable 
   });
 });
 
+test("staff layout keeps dense notes and fingerings inside the bar and partitions adjacent taps", async () => {
+  await withDOM(350, async (host) => {
+    const score = sixteenths(2);
+    const fingers = new Map(
+      score.notes.map((n, i) => [
+        n.id,
+        { source: "written", finger: 1 + (i % 5) },
+      ]),
+    );
+    let sought;
+    const renderer = renderNotation(host, score, {
+      mode: "staff",
+      renderAll: true,
+      overflow: "scroll",
+      autoScroll: false,
+      fingerings: fingers,
+      onSeek: (beat) => {
+        sought = beat;
+      },
+    });
+    try {
+      const systems = [...host.querySelectorAll(".notation-system svg")];
+      assert.equal(systems.length, 2);
+      for (const svg of systems) {
+        const bar = svg.querySelector("[data-measure]");
+        const right = Number(bar.dataset.x) + Number(bar.dataset.width);
+        let last = Number(bar.dataset.x);
+        const targets = svg.querySelectorAll(
+          '.notation-hit[data-hand="right"]',
+        );
+        assert.equal(targets.length, 16);
+        for (const target of targets) {
+          const x = Number(target.getAttribute("x"));
+          assert.ok(
+            x >= last - 0.001,
+            "no later tap target covers an earlier note",
+          );
+          const width = Number(target.getAttribute("width"));
+          assert.ok(width > 8, "the whole note head is still tappable");
+          last = x + width;
+          assert.ok(last <= right + 0.001);
+          target.dispatchEvent(
+            new window.MouseEvent("click", { bubbles: true }),
+          );
+          assert.equal(sought, Number(target.dataset.beat));
+          renderer.setBeat(sought);
+          const cursor = Number(
+            svg.querySelector(".notation-cursor").getAttribute("x1"),
+          );
+          assert.ok(
+            cursor >= x && cursor <= last && cursor < right - 6,
+            "the playhead and note belong to the same target",
+          );
+        }
+      }
+    } finally {
+      renderer.destroy();
+    }
+  });
+});
+
 test("score size is a no-op for fitted previews and compact spacing only tightens narrow rows", async () => {
   await withDOM(360, async (host) => {
     const preview = renderNotation(host, sixteenths(1), { autoScroll: false });

@@ -75,3 +75,18 @@ test("tuplet label masks retain the paper color while ink and transparent fills 
     );
   }
 });
+test("audio drafts credit the source instead of assigning authorship to an automatic transcription", () => {
+  const source = { kind: "audio-transcription" };
+  const draft = normalizePrintStyle({}, { source, composer: "未知" });
+  assert.equal(draft.creditLabel, "来源");
+  assert.equal(draft.credit, "音频转谱 · 待校对");
+  const edited = normalizePrintStyle({}, { source, composer: "小林" });
+  assert.equal(edited.credit, "小林");
+  assert.equal(edited.creditLabel, "作曲");
+  const custom = normalizePrintStyle(
+    { credit: "练习小组", creditLabel: "编配" },
+    { source },
+  );
+  assert.equal(custom.credit, "练习小组");
+  assert.equal(custom.creditLabel, "编配");
+});

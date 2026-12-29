@@ -47,7 +47,7 @@ export const errorLabels = {
 };
 export const money = (value) => "$" + (Number(value) / 1000000).toFixed(6);
 export function navigation(active, session) {
-  return `<header class="commerce-header"><a class="commerce-brand" href="/"><img src="/favicon.svg" alt="" width="30" height="30"><span>琴伴<small>自己的谱，自己的练习</small></span></a><nav aria-label="商业版导航"><a href="/" ${active === "library" ? 'aria-current="page"' : ""}>我的曲库</a><a href="/recognition.html" ${active === "recognition" ? 'aria-current="page"' : ""}>上传识谱</a><a href="/subscription.html" ${active === "subscription" ? 'aria-current="page"' : ""}>订阅与积分</a><a href="/#support">帮助与反馈</a><a href="${session ? "/account.html" : currentSignInHref()}">${session ? "账号与资料" : "登录"}</a>${session?.user.role === "operator" ? `<a href="/operations.html" ${active === "operations" ? 'aria-current="page"' : ""}>运营</a>` : ""}</nav></header>`;
+  return `<header class="commerce-header"><a class="commerce-brand" href="/"><img src="/favicon.svg" alt="" width="30" height="30"><span>琴伴</span></a><nav aria-label="主导航"><a href="/">发现</a><a href="/#library" ${active === "library" ? 'aria-current="page"' : ""}>我的曲库</a><a href="/recognition.html" ${active === "recognition" ? 'aria-current="page"' : ""}>图片识谱</a><a href="/practice.html?view=audio">音频转谱</a><a href="/subscription.html" ${active === "subscription" ? 'aria-current="page"' : ""}>订阅与积分</a><a href="/#support">帮助与反馈</a><a href="${session ? "/account.html" : currentSignInHref()}">${session ? "账号与资料" : "登录"}</a>${session?.user.role === "operator" ? `<a href="/operations.html" ${active === "operations" ? 'aria-current="page"' : ""}>运营</a>` : ""}</nav></header>`;
 }
 export function layout({
   active,
@@ -58,7 +58,7 @@ export function layout({
   busy = false,
   info,
 }) {
-  return `${navigation(active, session)}<main class="commerce-shell">${info?.announcement ? `<aside class="commerce-notice" role="status">${esc(info.announcement)}</aside>` : ""}<div class="commerce-alert" role="alert">${esc(error)}</div><div class="commerce-message" role="status">${esc(message)}</div><div class="commerce-processing" role="status" ${busy ? "" : "hidden"}><span class="commerce-spinner"></span>正在处理，请稍候…</div>${body}</main><footer class="commerce-footer">琴伴 · 私有乐谱与日常练习<span>AI 识谱结果需对照原图核对 · <a href="/privacy.html">隐私政策</a> · <a href="/terms.html">用户协议</a></span></footer>`;
+  return `${navigation(active, session)}<main class="commerce-shell">${info?.announcement ? `<aside class="commerce-notice" role="status">${esc(info.announcement)}</aside>` : ""}<div class="commerce-alert" role="alert">${esc(error)}</div><div class="commerce-message" role="status">${esc(message)}</div><div class="commerce-processing" role="status" ${busy ? "" : "hidden"}><span class="commerce-spinner"></span>正在处理，请稍候…</div>${body}</main><footer class="commerce-footer">琴伴<span><a href="/privacy.html">隐私政策</a> · <a href="/terms.html">用户协议</a></span></footer>`;
 }
 // Sign-in links return to the page the visitor is on.
 export function currentSignInHref(mode) {

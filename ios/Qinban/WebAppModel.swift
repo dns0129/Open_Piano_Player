@@ -10,6 +10,27 @@ struct SharedFile: Identifiable {
 }
 
 @MainActor
+final class PageDialog: Identifiable {
+    let id = UUID()
+    let message: String
+    let allowsInput: Bool
+    private var reply: ((String?) -> Void)?
+
+    init(_ message: String, allowsInput: Bool = false, reply: @escaping (String?) -> Void) {
+        self.message = String(message.prefix(1000))
+        self.allowsInput = allowsInput
+        self.reply = reply
+    }
+
+    // A system dismissal and a button action can both finish the same alert.
+    func answer(_ value: String?) {
+        let callback = reply
+        reply = nil
+        callback?(value)
+    }
+}
+
+@MainActor
 private final class WeakBridgeHandler: NSObject, WKScriptMessageHandlerWithReply {
     weak var target: WebAppModel?
     init(_ target: WebAppModel) { self.target = target }
@@ -25,6 +46,8 @@ final class WebAppModel: NSObject, ObservableObject, WKNavigationDelegate, WKUID
     @Published var canGoBack = false
     @Published var loadingError: String?
     @Published var notice: String?
+    @Published private(set) var pageDialog: PageDialog?
+    @Published var dialogText = ""
     @Published var sharedFile: SharedFile?
     private(set) var configuration: AppConfiguration?
     @Published private(set) var webView: WKWebView?
@@ -109,7 +132,7 @@ final class WebAppModel: NSObject, ObservableObject, WKNavigationDelegate, WKUID
             view.uiDelegate = self
             view.allowsBackForwardNavigationGestures = true
             view.isOpaque = false
-            view.backgroundColor = UIColor(red: 0.984, green: 0.973, blue: 0.937, alpha: 1)
+            view.backgroundColor = UIColor(red: 1, green: 0.996, blue: 0.984, alpha: 1)
             view.scrollView.contentInsetAdjustmentBehavior = .never
             webView = view
             let purchases = QinbanStore(configuration: settings)
@@ -122,15 +145,58 @@ final class WebAppModel: NSObject, ObservableObject, WKNavigationDelegate, WKUID
             start(refreshAppTransaction: true)
             return
         }
-        loadingError = nil
         let url = configuration.trusts(webView.url) ? webView.url! : configuration.origin
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-        request.setValue("app-store", forHTTPHeaderField: "X-Qinban-Distribution")
-        webView.load(request)
+        checkForDraft(in: webView) { [weak self, weak webView] allowed in
+            guard allowed, let self, let webView else { return }
+            self.loadingError = nil
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+            request.setValue("app-store", forHTTPHeaderField: "X-Qinban-Distribution")
+            webView.load(request)
+        }
     }
 
     func goBack() {
         if webView?.canGoBack == true { webView?.goBack() }
+    }
+
+    func answer(_ dialog: PageDialog, with value: String?) {
+        guard dialog === pageDialog else { return }
+        pageDialog = nil
+        dialogText = ""
+        dialog.answer(value)
+    }
+
+    private func canPresent(in view: WKWebView, frame: WKFrameInfo) -> Bool {
+        guard let configuration, view === webView, frame.isMainFrame,
+              configuration.trusts(view.url), pageDialog == nil,
+              sharedFile == nil, notice == nil, view.window != nil else { return false }
+        let origin = frame.securityOrigin
+        return configuration.trusts(scheme: origin.protocol, host: origin.host, port: origin.port)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable (Bool) -> Void) {
+        guard canPresent(in: webView, frame: frame) else { completionHandler(false); return }
+        pageDialog = PageDialog(message) { completionHandler($0 != nil) }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable (String?) -> Void) {
+        guard canPresent(in: webView, frame: frame) else { completionHandler(nil); return }
+        dialogText = String((defaultText ?? "").prefix(200))
+        pageDialog = PageDialog(prompt, allowsInput: true) { completionHandler($0) }
+    }
+
+    // Back gestures and the native reload button do not run the page's
+    // link handlers. Read one flag, never the file, score or account data.
+    private func checkForDraft(in view: WKWebView, then proceed: @escaping @MainActor (Bool) -> Void) {
+        guard loadingError == nil, configuration?.trusts(view.url) == true else { proceed(true); return }
+        guard pageDialog == nil else { proceed(false); return }
+        let original = view.url
+        view.evaluateJavaScript("document.documentElement.hasAttribute('data-qinban-draft')") { [weak self, weak view] result, error in
+            guard let self, let view, view.url == original, self.pageDialog == nil,
+                  error == nil, let hasDraft = result as? Bool else { proceed(false); return }
+            guard hasDraft else { proceed(true); return }
+            self.pageDialog = PageDialog("离开后，未保存的录音片段和转谱结果将被清除。确定离开吗？") { proceed($0 != nil) }
+        }
     }
 
     private func emit(_ transaction: [String: Any]) {
@@ -238,6 +304,8 @@ final class WebAppModel: NSObject, ObservableObject, WKNavigationDelegate, WKUID
         if configuration.trusts(url) {
             if navigationAction.shouldPerformDownload {
                 decisionHandler(.download)
+            } else if navigationAction.navigationType == .backForward, navigationAction.targetFrame?.isMainFrame == true {
+                checkForDraft(in: webView) { decisionHandler($0 ? .allow : .cancel) }
             } else if navigationAction.targetFrame == nil {
                 webView.load(navigationAction.request)
                 decisionHandler(.cancel)
@@ -282,6 +350,7 @@ final class WebAppModel: NSObject, ObservableObject, WKNavigationDelegate, WKUID
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { handleNavigationError(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { handleNavigationError(error) }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if let dialog = pageDialog { answer(dialog, with: nil) }
         isLoading = false
         loadingError = "页面已暂时关闭，重新载入即可继续。已提交的任务仍会保留。"
     }

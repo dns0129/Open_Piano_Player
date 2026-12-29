@@ -258,6 +258,19 @@ test("hosted task lifecycle retains originals, quota and a playable private draf
     return j.state === "needs_review" && j;
   });
   assert.equal(done.canSave, true);
+  assert.deepEqual(await f.library.recentRecognitionJobs(f.B.session.userId), {
+    jobs: [],
+  });
+  assert.deepEqual(await f.library.recentRecognitionJobs(owner), {
+    jobs: [
+      {
+        jobId: job.jobId,
+        title: done.title,
+        state: "needs_review",
+        progress: { total: 1, complete: 1 },
+      },
+    ],
+  });
   assert.equal(f.p.calls.length, 1);
   const saved = await f.recognition.save(owner, job.jobId, key()),
     again = await f.recognition.save(owner, job.jobId, key());

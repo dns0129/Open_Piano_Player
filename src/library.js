@@ -109,7 +109,14 @@ export function createUnifiedLibrary({
   let cache = [],
     warnings = [],
     initialization;
-  let cacheGeneration = 0;
+  let cacheGeneration = 0,
+    refreshVersion = 0;
+  // A catalogue refresh may see another device's edits while this score
+  // remains open. A revision belongs to the opened snapshot, never just an ID.
+  let revisions = new WeakMap();
+  const trackRevision = (score, revision) => {
+    if (score && Number.isInteger(revision)) revisions.set(score, revision);
+  };
   const checkGeneration = (generation) => {
     if (generation !== cacheGeneration)
       throw Object.assign(new Error("账号已切换，旧操作已停止。"), {
@@ -118,7 +125,11 @@ export function createUnifiedLibrary({
   };
   const urls = new Map();
   async function refresh() {
+    const generation = cacheGeneration;
+    const version = ++refreshVersion;
     const result = await adapter.list();
+    checkGeneration(generation);
+    if (version !== refreshVersion) return cache;
     cache = result.records;
     warnings = result.warnings || [];
     return cache;
@@ -297,6 +308,13 @@ export function createUnifiedLibrary({
     };
   }
   return {
+    revisionFor(score) {
+      return (
+        revisions.get(score) ??
+        cache.find((row) => row.score === score)?.revision ??
+        0
+      );
+    },
     initialize() {
       return (initialization ||= (migrateLegacy ? migrate() : Promise.resolve())
         .then(refresh)
@@ -325,15 +343,17 @@ export function createUnifiedLibrary({
       }
       return saved;
     },
-    async loadPractice(id) {
+    async loadPractice(id, entryId) {
       const generation = cacheGeneration;
-      const opened = await adapter.openPractice(id);
+      const opened = await adapter.openPractice(id, entryId);
       checkGeneration(generation);
-      const known = cache.find((r) => r.id === id);
-      if (opened.revision && known && opened.revision !== known.revision)
+      const known = cache.find((r) => r.id === opened.score.id);
+      if (opened.revision && known && opened.revision < known.revision)
         throw new Error("乐谱已在其他窗口修改，请重新打开曲库。");
+      trackRevision(opened.score, opened.revision);
       return {
         score: opened.score,
+        revision: opened.revision,
         warnings: opened.warnings,
         async readSource(current) {
           const record = await opened.readRecord();
@@ -362,6 +382,7 @@ export function createUnifiedLibrary({
         downloaded = false,
         publication,
         originalFile,
+        warnings: suppliedWarnings,
         expectedRevision,
       } = {},
     ) {
@@ -369,11 +390,27 @@ export function createUnifiedLibrary({
       const known = cache.find((r) => r.id === score.id),
         parent = score.lineage?.parentId;
       let previous;
-      try {
-        previous = await adapter.get(score.id);
-      } catch (e) {
-        if (e.code !== "LIBRARY_NOT_FOUND") throw e;
+      // New transcriptions have no previous score or source. The write still
+      // uses create-only revision 0, including if the catalogue is out of date.
+      if (
+        expectedRevision !== 0 ||
+        known ||
+        score.source?.kind !== "audio-transcription"
+      ) {
+        try {
+          previous = await adapter.get(score.id);
+        } catch (e) {
+          if (e.code !== "LIBRARY_NOT_FOUND") throw e;
+        }
       }
+      checkGeneration(generation);
+      const baseRevision =
+        expectedRevision ?? revisions.get(score) ?? known?.revision ?? 0;
+      if (previous && previous.revision !== baseRevision)
+        throw Object.assign(
+          new Error("乐谱已更新，请另存副本或重新打开最新版本。"),
+          { code: "REVISION_CONFLICT", status: 409 },
+        );
       let original = previous;
       if (!original && parent)
         try {
@@ -448,13 +485,52 @@ export function createUnifiedLibrary({
           sourceReference,
           assets,
           reviewStatus: sourceRecord?.reviewStatus || original?.reviewStatus,
-          warnings: sourceRecord?.warnings || original?.warnings,
+          warnings:
+            suppliedWarnings || sourceRecord?.warnings || original?.warnings,
           downloaded: downloaded || previous?.downloaded,
           publication,
           originalFile: originalFile || original?.originalFile,
         },
-        { expectedRevision: expectedRevision ?? known?.revision ?? 0 },
+        { expectedRevision: baseRevision },
       );
+      checkGeneration(generation);
+      trackRevision(score, record.revision);
+      trackRevision(record.score, record.revision);
+      if (adapter.directSave) {
+        refreshVersion++;
+        const current = cache.find((row) => row.id === record.id);
+        const {
+          id,
+          title,
+          instrument,
+          composer,
+          tempo,
+          mode,
+          timeSignature,
+          keySignature,
+        } = record.score;
+        const row = {
+          id,
+          score: record.score,
+          summary: {
+            id,
+            title,
+            instrument,
+            composer,
+            tempo,
+            mode,
+            timeSignature,
+            keySignature,
+          },
+          entryId: record.entryId,
+          revision: record.revision,
+          updatedAt: record.updatedAt,
+        };
+        if (!current) cache.push(row);
+        else if (current.revision <= record.revision)
+          Object.assign(current, row);
+        return record.score;
+      }
       await refresh();
       checkGeneration(generation);
       const saved = cache.find(
@@ -510,6 +586,7 @@ export function createUnifiedLibrary({
     release,
     reset() {
       cacheGeneration++;
+      revisions = new WeakMap();
       for (const id of urls.keys()) release(id);
       cache = [];
       warnings = [];

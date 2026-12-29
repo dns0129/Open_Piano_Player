@@ -1,3 +1,4 @@
+import { mountModeration } from "./moderation.js";
 import {
   esc,
   date,
@@ -102,7 +103,7 @@ function settings() {
 }
 function overview() {
   const o = state.overview;
-  return `<section class="commerce-summary"><div><div class="commerce-eyebrow">QINBAN OPERATIONS</div><h1>运营控制台</h1><p>${esc(client.session.user.email)} · 仅运营账号可见</p></div><button class="commerce-button" data-refresh>刷新数据</button></section><div class="commerce-grid"><section class="commerce-card"><span class="commerce-muted">今日成本与预留</span><h2>${money(o.budget.dayCommitted)}</h2><small>上限 ${money(o.policy.dailyCap)} · ${esc(o.budget.day)} UTC</small></section><section class="commerce-card"><span class="commerce-muted">本月成本与预留</span><h2>${money(o.budget.monthCommitted)}</h2><small>上限 ${money(o.policy.monthlyCap)} · ${esc(o.budget.month)}</small></section><section class="commerce-card"><span class="commerce-muted">需要核对用量的调用</span><h2>${o.budget.unknown} 笔</h2><small>未知调用保留完整预留，不当作零成本。</small></section></div><section class="commerce-card"><h2>再次验证邮箱</h2><p>调整名额、预算、账号或反馈回复，需要最近 10 分钟内验证邮箱。</p><button data-send-reauth ${Date.now() < state.retryAt ? "disabled" : ""}>发送再次验证的验证码</button>${state.challenge ? '<form data-verify-reauth><label>8 位验证码<input name="code" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required autocomplete="one-time-code"></label><button type="submit">完成再次验证</button></form>' : ""}<a class="commerce-toplink" href="/account.html">账号与本机验证邮箱说明</a></section>${settings()}${paymentOrders()}${inviteCodes()}${users()}${tasks()}${attempts()}${feedback()}${audit()}`;
+  return `<section class="commerce-summary"><div><div class="commerce-eyebrow">QINBAN OPERATIONS</div><h1>运营控制台</h1><p>${esc(client.session.user.email)} · 仅运营账号可见</p></div><button class="commerce-button" data-refresh>刷新数据</button></section><div class="commerce-grid"><section class="commerce-card"><span class="commerce-muted">今日成本与预留</span><h2>${money(o.budget.dayCommitted)}</h2><small>上限 ${money(o.policy.dailyCap)} · ${esc(o.budget.day)} UTC</small></section><section class="commerce-card"><span class="commerce-muted">本月成本与预留</span><h2>${money(o.budget.monthCommitted)}</h2><small>上限 ${money(o.policy.monthlyCap)} · ${esc(o.budget.month)}</small></section><section class="commerce-card"><span class="commerce-muted">需要核对用量的调用</span><h2>${o.budget.unknown} 笔</h2><small>未知调用保留完整预留，不当作零成本。</small></section></div><section class="commerce-card"><h2>再次验证邮箱</h2><p>审核评论、调整名额、预算、账号或回复反馈，需要最近 10 分钟内验证邮箱。</p><button data-send-reauth ${Date.now() < state.retryAt ? "disabled" : ""}>发送再次验证的验证码</button>${state.challenge ? '<form data-verify-reauth><label>8 位验证码<input name="code" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required autocomplete="one-time-code"></label><button type="submit">完成再次验证</button></form>' : ""}<a class="commerce-toplink" href="/account.html">账号与本机验证邮箱说明</a></section><section class="commerce-card" data-moderation></section>${settings()}${paymentOrders()}${inviteCodes()}${users()}${tasks()}${attempts()}${feedback()}${audit()}`;
 }
 function paymentOrders() {
   return `<section class="commerce-card"><h2>订阅与支付订单</h2><p class="commerce-muted">最近 100 笔订单，仅保存套餐、金额与支付元数据。支付成功以服务端验签及金额核对后入账为准。</p><div class="commerce-table-wrap"><table class="commerce-table"><thead><tr><th>订单 / 时间</th><th>账号</th><th>套餐 / 积分</th><th>渠道 / 金额</th><th>状态</th></tr></thead><tbody>${state.payments.map((o) => `<tr><td>${esc(o.orderNo)}<br><small>${date(o.createdAt)}</small></td><td>${esc(state.users.find((u) => u.id === o.userId)?.email || o.userId)}</td><td>${esc(o.product.name)}<br>${o.product.points} 积分</td><td>${o.provider === "wechat" ? "微信" : "支付宝"}<br>¥${(o.priceFen / 100).toFixed(2)}</td><td>${esc({ pending: "待支付", expired: "二维码过期", paid: "已支付" }[o.state] || o.state)}${o.paidAt ? `<br><small>${date(o.paidAt)}</small>` : ""}</td></tr>`).join("") || '<tr><td colspan="5">暂无支付订单。</td></tr>'}</tbody></table></div></section>`;
@@ -162,7 +163,7 @@ function render() {
     body = !s
       ? loginPrompt(client.sessionExpired)
       : s.user.role !== "operator"
-        ? '<section class="commerce-card commerce-empty"><h1>此页面仅向运营账号开放</h1><a class="commerce-button" href="/">返回自己的曲库</a></section>'
+        ? '<section class="commerce-card commerce-empty"><h1>此页面仅向运营账号开放</h1><a class="commerce-button" href="/#library">返回自己的曲库</a></section>'
         : state.overview
           ? overview()
           : '<p role="status">正在读取运营数据…</p>';
@@ -173,6 +174,7 @@ function render() {
     ...state,
   });
   bind();
+  if ($("[data-moderation]")) mountModeration($("[data-moderation]"), client);
   if (state.dialog) {
     const element = $("dialog");
     if (element && typeof element.showModal === "function") {

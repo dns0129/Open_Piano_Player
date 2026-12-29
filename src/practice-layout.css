@@ -559,70 +559,6 @@
   .sidebar-scrim {
     display: none;
   }
-  .continue-practice {
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    width: 100%;
-    padding: 20px 24px;
-    margin: 0 0 24px;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    background: linear-gradient(110deg, var(--surface-3), var(--surface-2));
-    text-align: left;
-  }
-  .continue-icon {
-    width: 52px;
-    height: 64px;
-    display: grid;
-    place-items: center;
-    background: var(--surface-0);
-    border-radius: 5px;
-    color: var(--text-3b);
-  }
-  .continue-icon svg {
-    width: 30px;
-    height: 30px;
-  }
-  .continue-practice > span:nth-child(2) {
-    flex: 1;
-    min-width: 0;
-  }
-  .continue-practice small {
-    display: block;
-    color: var(--text-3b);
-    font-size: 11px;
-    margin-bottom: 7px;
-  }
-  .continue-practice strong {
-    display: block;
-    font-size: 16px;
-    font-weight: 500;
-    color: var(--accent);
-    overflow-wrap: anywhere;
-  }
-  .continue-practice > span > span {
-    display: block;
-    font-size: 11px;
-    color: var(--text-4);
-    margin-top: 7px;
-  }
-  .continue-play {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
-    background: var(--green);
-    color: var(--on-accent);
-    flex-shrink: 0;
-  }
-  .continue-play svg {
-    fill: currentColor;
-    width: 16px;
-    height: 16px;
-    margin-left: 2px;
-  }
   .app-shell > main:not(.view-practice) {
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
@@ -906,26 +842,6 @@
   .page-heading .eyebrow {
     font-size: 11px;
   }
-  .continue-practice {
-    border-radius: 12px;
-    padding: 16px;
-    gap: 14px;
-    margin-bottom: 18px;
-  }
-  .continue-practice strong {
-    font-size: 15px;
-  }
-  .continue-icon {
-    width: 44px;
-    height: 58px;
-    flex-shrink: 0;
-  }
-  .continue-practice small {
-    font-size: 11px;
-  }
-  .continue-practice > span > span {
-    font-size: 11px;
-  }
   .cloud-library-tabs {
     gap: 8px;
     margin-bottom: 16px;
@@ -935,100 +851,6 @@
     font-size: 12px;
     border-radius: 24px;
     padding: 8px 16px;
-  }
-  .library-filter {
-    padding: 10px 12px;
-    border-radius: 10px;
-    margin-bottom: 16px;
-    min-height: 48px;
-    gap: 8px;
-  }
-  .library-filter input {
-    font-size: 16px;
-  }
-  .library-filter input::placeholder {
-    font-size: 12px;
-  }
-  .library-filter > span {
-    font-size: 11px;
-  }
-  .library-grid {
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-  }
-  .library-grid .score-card {
-    display: grid;
-    grid-template-columns: 62px minmax(0, 1fr) auto;
-    gap: 8px 14px;
-    border: 0;
-    border-bottom: 1px solid var(--border);
-    border-radius: 0;
-    background: transparent;
-    padding: 16px 0;
-    overflow: visible;
-  }
-  .score-card .card-art {
-    grid-column: 1;
-    grid-row: 1;
-    height: 82px;
-    width: 62px;
-    border: 1px solid var(--border);
-    border-radius: 5px;
-  }
-  .score-card .card-note {
-    left: 12px;
-    top: 0;
-    font-size: 56px;
-  }
-  .score-card .card-sketch {
-    inset: 10px 6px;
-    width: calc(100% - 12px);
-    height: calc(100% - 20px);
-  }
-  .score-card .card-type {
-    display: none;
-  }
-  .score-card .card-play {
-    width: 36px;
-    height: 36px;
-    right: 3px;
-    bottom: 3px;
-  }
-  .score-card .card-info {
-    grid-column: 2 / -1;
-    grid-row: 1;
-    padding: 4px 0 0;
-    min-width: 0;
-  }
-  .score-card .card-info h3 {
-    font-size: 16px;
-    line-height: 1.5;
-  }
-  .score-card .card-info p {
-    font-size: 12px;
-    margin-top: 6px;
-  }
-  .score-card .card-details {
-    margin-top: 8px;
-    font-size: 11px;
-  }
-  .score-card > .cloud-upload {
-    grid-column: 2;
-    grid-row: 2;
-    justify-self: start;
-  }
-  .score-card > .cloud-delete-local {
-    grid-column: 3;
-    grid-row: 2;
-  }
-  .score-card .cloud-upload,
-  .score-card .cloud-delete-local {
-    position: static;
-    min-height: 40px;
-    font-size: 11px;
-    padding: 7px 10px;
-    margin: 0;
   }
   .cloud-card-actions {
     gap: 6px;
@@ -1102,8 +924,7 @@
   .playback-dock,
   .practice-fold,
   .sidebar-scrim,
-  .mobile-nav,
-  .continue-practice {
+  .mobile-nav {
     display: none !important;
   }
 }
@@ -1133,12 +954,6 @@
   .content-page {
     width: 100%;
     min-width: 0;
-  }
-  .library-filter {
-    flex-wrap: wrap;
-  }
-  .library-filter input {
-    flex: 1 1 160px;
   }
 }
 
@@ -1548,7 +1363,8 @@
   }
   .notation-switch select {
     display: block;
-    min-height: 38px;
+    min-height: 42px;
+    min-width: 88px;
     width: 100%;
     border: 0;
     padding: 0 6px;
@@ -1600,5 +1416,113 @@
           transparent 1px 10px
         )
         0 100% / 100% 41px no-repeat;
+  }
+}
+.score-opening {
+  height: 100dvh;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 24px;
+  color: var(--text-1);
+}
+.score-opening h1 {
+  font: 600 23px/1.5 var(--font-display);
+  margin: 12px 0;
+}
+.score-opening .lucide {
+  width: 36px;
+  height: 36px;
+  color: var(--accent);
+}
+.score-opening p {
+  margin-bottom: 16px;
+  line-height: 1.6;
+}
+.score-opening .button {
+  margin: 6px;
+  min-height: 44px;
+}
+.header-actions [data-favourite][aria-pressed="true"] svg {
+  color: #af4a4e;
+  fill: currentColor;
+}
+@media screen and (max-width: 1000px) {
+  .app-header .practice-account {
+    display: none;
+  }
+  .app-header .main-nav {
+    gap: 6px;
+  }
+  .app-header .header-actions {
+    gap: 2px;
+  }
+}
+@media screen and (max-width: 699px),
+  screen and (max-height: 499px) and (max-width: 999px) {
+  .app-shell .app-header {
+    gap: 8px;
+    min-height: calc(54px + env(safe-area-inset-top, 0px));
+    padding-inline: max(10px, env(safe-area-inset-left))
+      max(10px, env(safe-area-inset-right));
+    padding-block: max(4px, env(safe-area-inset-top)) 4px;
+  }
+  .app-shell .app-header .brand {
+    gap: 6px;
+    min-height: 44px;
+  }
+  .app-shell .app-header .instrument-sections button {
+    min-height: 36px;
+    padding: 3px 9px;
+  }
+  .app-shell .app-header .header-actions:has([data-favourite]) [data-upload] {
+    display: none;
+  }
+  .app-shell .app-header .header-actions > .icon-button {
+    min-height: 42px;
+    width: 42px;
+    padding: 0;
+  }
+  .app-shell .mobile-nav button {
+    color: var(--text-2);
+    font-size: 12px;
+  }
+  .app-shell ~ #toast {
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+    font-size: 13px;
+    padding: 10px 16px;
+    border-radius: 12px;
+    width: max-content;
+    max-width: calc(100vw - 32px);
+  }
+  .app-shell .mobile-nav button.active {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .app-shell .practice-layout-bar [data-layout] {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .app-shell .practice-layout-bar {
+    padding-block: 2px;
+  }
+}
+@media screen and (max-width: 409px) {
+  .app-shell .app-header .instrument-sections svg {
+    display: none;
+  }
+  .app-shell .app-header .instrument-sections button {
+    padding-inline: 10px;
+  }
+  .app-shell .app-header .header-actions [data-fullscore-jobs] {
+    display: none;
+  }
+}
+@media screen and (max-width: 355px) {
+  .app-shell .app-header .brand > span:last-child {
+    display: none;
+  }
+  .app-shell .practice-layout-bar [data-layout] {
+    min-width: 34px;
   }
 }

@@ -767,3 +767,29 @@ button:disabled {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.commerce-card[data-moderation] summary {
+  font: 600 21px/1.5 var(--font-display);
+  color: var(--pine);
+  padding: 8px 0;
+  cursor: pointer;
+}
+[data-moderation] .commerce-actions {
+  align-items: end;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+[data-moderation] .review-body {
+  color: var(--text-strong);
+  font-size: 16px;
+  white-space: pre-wrap;
+}
+[data-review-confirm] {
+  padding: 12px;
+  background: var(--surface-2);
+  margin-top: 8px;
+  border-radius: 12px;
+}
+[data-moderation] summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}

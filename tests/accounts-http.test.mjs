@@ -351,6 +351,7 @@ test("hosted HTTP authentication, CSRF, account boundaries and late responses", 
       assert.deepEqual(card.timeSignature, [4, 4]);
       assert.equal(card.notes, undefined);
       const selected = await playerLibrary.loadPractice(score.id);
+      assert.equal(selected.revision, 1);
       assert.equal(selected.score.notes[0].midi, 60);
       assert.ok(await selected.readSource(() => true));
       const reopened = await playerLibrary.readSource(score);
@@ -386,6 +387,15 @@ test("hosted HTTP authentication, CSRF, account boundaries and late responses", 
         revised,
       );
       assert.equal(revised.title, "新练习曲名");
+      await playerLibrary.refresh();
+      assert.equal(playerLibrary.revisionFor(selected.score), 1);
+      await assert.rejects(playerLibrary.save(selected.score), {
+        code: "REVISION_CONFLICT",
+      });
+      assert.equal(
+        (await playerLibrary.package(score.id)).score.title,
+        "新练习曲名",
+      );
       assert.equal(revised.revision, 3);
       assert.equal(playerLibrary.catalogue[0].title, revised.title);
       const after = await playerLibrary.package(score.id);
@@ -410,6 +420,78 @@ test("hosted HTTP authentication, CSRF, account boundaries and late responses", 
         { method: "POST", body: { targetRevision: 2, expectedRevision: 3 } },
       );
       assert.deepEqual(historic.document, privateCopy.document);
+      // Filter before pagination. SQL wildcard characters are literal text.
+      for (const suffix of ["A", "B", "C"]) {
+        await account.json("/library/entries", {
+          method: "POST",
+          body: {
+            expectedRevision: 0,
+            sourceGroupIds: [],
+            assets: [],
+            sourceNotation: null,
+            document: {
+              ...historic.document,
+              id: "literal-title-" + suffix,
+              title: "钢琴 90%_Take " + suffix,
+            },
+          },
+        });
+      }
+      const lookup =
+        "/library/entries?limit=1&q=" + encodeURIComponent(" 90%_take ");
+      let cursor,
+        ids = new Set();
+      do {
+        const page = await account.json(
+          lookup + (cursor ? "&cursor=" + cursor : ""),
+        );
+        assert.equal(page.records.length, 1);
+        assert.match(page.records[0].title, /90%_Take/);
+        assert.equal(ids.has(page.records[0].entryId), false);
+        ids.add(page.records[0].entryId);
+        cursor = page.nextCursor;
+      } while (cursor);
+      assert.equal(ids.size, 3);
+      const recent = lookup + "&order=recent";
+      const page = await account.json(recent);
+      assert.equal(page.records[0].title, "钢琴 90%_Take C");
+      const newest = page.records[0];
+      await account.renameEntry(
+        newest.entryId,
+        "钢琴 90%_Take C 修改版",
+        newest.revision,
+      );
+      const secondPage = await account.json(
+        recent + "&cursor=" + encodeURIComponent(page.nextCursor),
+      );
+      assert.equal(secondPage.records[0].title, "钢琴 90%_Take B");
+      const thirdPage = await account.json(
+        recent + "&cursor=" + encodeURIComponent(secondPage.nextCursor),
+      );
+      assert.equal(thirdPage.records[0].title, "钢琴 90%_Take A");
+      assert.equal(thirdPage.nextCursor, null);
+      for (const cursor of [
+        newest.entryId,
+        newest.entryId + "~not-a-date",
+        page.nextCursor + "~bad",
+      ]) {
+        await assert.rejects(
+          account.json(recent + "&cursor=" + encodeURIComponent(cursor)),
+          { code: "INVALID_CURSOR" },
+        );
+      }
+      assert.deepEqual(
+        (
+          await account.json(
+            "/library/entries?q=" + encodeURIComponent("90__t"),
+          )
+        ).records,
+        [],
+      );
+      await assert.rejects(
+        account.json("/library/entries?q=" + "a".repeat(101)),
+        { code: "INVALID_QUERY" },
+      );
       playerLibrary.reset();
       account.dispose();
     },
@@ -441,4 +523,31 @@ test("listing 100 hosted scores requests only their catalogue", async () => {
   assert.equal(listed.records.length, 100);
   assert.equal(listed.records[99].summary.composer, "作曲者");
   assert.equal(requests.length, 1);
+});
+test("a 401 whose response body arrives after sign-in cannot expire the new session", async (t) => {
+  let id = "first";
+  const reading = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  const client = createAccountClient({
+    fetchImpl: async (path) => {
+      if (path === "/api/v1/session")
+        return Response.json({ user: { id, state: "active" } });
+      const response = new Response("", { status: 401 });
+      response.json = () => {
+        reading.resolve();
+        return release.promise;
+      };
+      return response;
+    },
+  });
+  t.after(() => client.dispose());
+  await client.initialize();
+  const pending = client.json("/library/entries");
+  await reading.promise;
+  id = "second";
+  await client.initialize();
+  release.resolve({ message: "旧会话已过期" });
+  await assert.rejects(pending, { code: "IDENTITY_CHANGED" });
+  assert.equal(client.session.user.id, "second");
+  assert.equal(client.sessionExpired, false);
 });

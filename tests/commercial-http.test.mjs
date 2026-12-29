@@ -14,6 +14,21 @@ test("commercial HTTP separates customer, operator and developer routes", async 
   await mkdir(dist);
   await writeFile(join(dist, "commercial.html"), "<h1>商业版独立入口</h1>");
   await writeFile(join(dist, "practice.html"), "<h1>独立练习室</h1>");
+  await mkdir(join(dist, "cloud-library", "scores"), { recursive: true });
+  const catalogue = JSON.stringify({
+    version: 1,
+    scores: Array(100).fill({
+      id: "study",
+      file: "scores/study.json",
+      title: "和弦练习",
+    }),
+  });
+  await writeFile(join(dist, "cloud-library", "index.json"), catalogue);
+  await writeFile(
+    join(dist, "cloud-library", "scores", "study.json"),
+    catalogue,
+  );
+  await writeFile(join(dist, "other.json"), catalogue);
   const r = await createHostedRuntime({
     directory: join(dir, "data"),
     distDir: dist,
@@ -29,6 +44,43 @@ test("commercial HTTP separates customer, operator and developer routes", async 
     r.server.listen(0, "127.0.0.1", resolve);
   });
   const base = "http://127.0.0.1:" + r.server.address().port;
+  await t.test(
+    "public scores negotiate compression, avoid repeat downloads and never get immutable caching",
+    async () => {
+      const headers = { "accept-encoding": "gzip" };
+      for (const file of ["index.json", "scores/study.json"]) {
+        const url = base + "/cloud-library/" + file;
+        const first = await fetch(url, { headers });
+        assert.equal(first.status, 200);
+        assert.equal(first.headers.get("content-encoding"), "gzip");
+        assert.equal(first.headers.get("cache-control"), "no-cache");
+        assert.equal(first.headers.get("vary"), "Accept-Encoding");
+        assert.ok(
+          Number(first.headers.get("content-length")) <
+            Buffer.byteLength(catalogue),
+        );
+        assert.equal(await first.text(), catalogue);
+        const again = await fetch(url, {
+          headers: { ...headers, "if-none-match": first.headers.get("etag") },
+        });
+        assert.equal(again.status, 304);
+        assert.equal(await again.text(), "");
+        const plain = await fetch(url, {
+          headers: { "accept-encoding": "gzip;q=0" },
+        });
+        assert.equal(plain.headers.get("content-encoding"), null);
+        assert.equal(await plain.text(), catalogue);
+      }
+      const other = await fetch(base + "/other.json", { headers });
+      assert.equal(other.headers.get("content-encoding"), null);
+      assert.equal(await other.text(), catalogue);
+      const session = await fetch(base + "/api/v1/session", { headers });
+      assert.equal(session.status, 401);
+      assert.equal(session.headers.get("content-encoding"), null);
+      assert.match(session.headers.get("cache-control"), /no-store/);
+      await session.text();
+    },
+  );
   function browser() {
     const jar = new Map();
     return {
@@ -114,6 +166,14 @@ test("commercial HTTP separates customer, operator and developer routes", async 
       assert.equal(
         (await guest.request("/api/v1/recognition/jobs")).status,
         401,
+      );
+      assert.equal(
+        (await guest.request("/api/v1/recognition/jobs?view=recent")).status,
+        401,
+      );
+      assert.deepEqual(
+        (await a.request("/api/v1/recognition/jobs?view=recent")).data,
+        { jobs: [] },
       );
       assert.equal(
         (await guest.request("/api/v1/operator/overview")).status,
