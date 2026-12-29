@@ -67,7 +67,8 @@ struct LakeScene: View {
             let width = height * ratio
             let focus = kind == .piano ? CGFloat(0.5) : max(0, min(progress, 1))
             ZStack {
-                Image(kind == .piano ? "PianoLake" : "EveningLake")
+                Image(kind == .piano ? "PianoLake" : "EveningLake", bundle: .main)
+                    .renderingMode(.original)
                     .resizable()
                 LakeLight(piano: kind == .piano, quiet: reduced || phase != .active)
             }

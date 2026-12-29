@@ -74,6 +74,7 @@ struct AccountLanding: View {
 }
 
 private struct ListenButton: View {
+    @EnvironmentObject private var journey: FirstJourney
     @ObservedObject var player: NativePlayer
 
     var body: some View {
@@ -94,6 +95,9 @@ private struct ListenButton: View {
         }
         .accessibilityLabel(player.isPlaying ? "暂停试听" : "试听琴伴练习曲")
         .accessibilityIdentifier("welcome.listen")
+        .onChange(of: player.error) { issue in
+            if issue != nil { journey.notice = "试听暂不可用，请检查音频输出设备。" }
+        }
     }
 }
 

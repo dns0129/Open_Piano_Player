@@ -49,4 +49,13 @@ xcodebuild "${args[@]}" -scheme Qinban-FirstUse -resultBundlePath "$bundle" test
 stop_recording
 trap - EXIT
 xcrun xcresulttool export attachments --path "$bundle" --output-path "$out/shots" || status=1
+if [[ "$status" != 0 && -n "${RUNNER_TEMP:-}" ]]; then
+  # On GitHub's disposable simulator retain the app crash reports for this run only.
+  for report in "$HOME"/Library/Logs/DiagnosticReports/Qinban-*.ips; do
+    if [[ -f "$report" && "$report" -nt "$out/build.log" ]]; then
+      cp "$report" "$out/"
+      grep -Ei 'exception|termination|lastExceptionBacktrace|asi":' "$report" | cut -c1-600 || true
+    fi
+  done
+fi
 exit "$status"

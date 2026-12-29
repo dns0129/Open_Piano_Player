@@ -62,6 +62,7 @@ final class NativePlayer: ObservableObject {
     private var timeline: NativeTimeline?
     private var nextNote = 0
     private var clock: Task<Void, Never>?
+    private var preparingAudio = false
     private var startTime = ContinuousClock.now
     private var lastUpdate = ContinuousClock.now
     private var startSecond = 0.0
@@ -128,17 +129,18 @@ final class NativePlayer: ObservableObject {
     func preview(midi: Int) {
         guard (21...108).contains(midi) else { return }
         error = nil
-        do {
-            try piano.sound(midi: midi, seconds: 0.65, velocity: 0.8)
-            guard !isPlaying else { return }
-            previewStop?.cancel()
-            previewStop = Task { [weak self] in
+        previewStop?.cancel()
+        piano.prepare { [weak self] error in
+            guard let self else { return }
+            if let error { self.fail(error); return }
+            self.piano.sound(midi: midi, seconds: 0.65, velocity: 0.8) { [weak self] in self?.fail($0) }
+            guard !self.isPlaying else { return }
+            self.previewStop?.cancel()
+            self.previewStop = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 750_000_000)
                 guard !Task.isCancelled else { return }
                 self?.piano.silence()
             }
-        } catch {
-            fail(error)
         }
     }
 
@@ -148,15 +150,21 @@ final class NativePlayer: ObservableObject {
         if beat < bounds.lowerBound || beat >= bounds.upperBound {
             beat = bounds.lowerBound
         }
-        piano.silence()
-        startSecond = timeline.seconds(at: beat)
-        resumeNotes(at: beat)
-        startTime = .now
-        lastUpdate = startTime
+        piano.silence(standby: false)
+        preparingAudio = true
+        piano.prepare { [weak self] error in
+            guard let self, self.isPlaying else { return }
+            self.preparingAudio = false
+            if let error { self.fail(error); return }
+            self.startSecond = timeline.seconds(at: self.beat)
+            self.resumeNotes(at: self.beat)
+            self.startTime = .now
+            self.lastUpdate = self.startTime
+        }
     }
 
     private func advance() {
-        guard let timeline, let score else { return }
+        guard !preparingAudio, let timeline, let score else { return }
         let now = ContinuousClock.now
         let second = startSecond + (startTime.duration(to: now) / .seconds(1)) * speed
         let end = timeline.seconds(at: loop?.upperBound ?? score.durationBeats)
@@ -172,7 +180,7 @@ final class NativePlayer: ObservableObject {
             guard span > 0 else { pause(); return }
             startSecond = lower + (second - end).truncatingRemainder(dividingBy: span)
             startTime = now
-            piano.silence()
+            piano.silence(standby: false)
             position = max(loop.lowerBound, timeline.beat(at: startSecond))
             resumeNotes(at: position)
         } else {
@@ -208,10 +216,8 @@ final class NativePlayer: ObservableObject {
         let end = min(note.beat + note.duration, loop?.upperBound ?? .infinity)
         let duration = (timeline.seconds(at: end) - timeline.seconds(at: position)) / speed
         guard duration > 0 else { return }
-        do {
-            try piano.sound(midi: note.midi, seconds: duration, velocity: note.velocity ?? 0.8)
-        } catch {
-            fail(error)
+        piano.sound(midi: note.midi, seconds: duration, velocity: note.velocity ?? 0.8) { [weak self] in
+            self?.fail($0)
         }
     }
 

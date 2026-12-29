@@ -1,12 +1,13 @@
 import Foundation
 
 enum NativeMusicError: LocalizedError {
-    case missingResource, invalidScore, invalidSample
+    case missingResource, invalidScore, invalidSample, unavailableOutput
 
     var errorDescription: String? {
         switch self {
         case .missingResource: return "找不到本地音乐资源"
         case .invalidScore: return "乐谱数据有误"
+        case .unavailableOutput: return "当前没有可用的音频输出，请检查播放设备。"
         case .invalidSample: return "钢琴采样无法读取"
         }
     }

@@ -1,4 +1,5 @@
 import AVFoundation
+import UIKit
 import XCTest
 @testable import Qinban
 
@@ -27,6 +28,16 @@ final class NativeMusicTests: XCTestCase {
         XCTAssertNil(journey.player.loop)
         XCTAssertEqual(journey.player.speed, 1)
         XCTAssertEqual(journey.player.beat, 0)
+    }
+
+    @MainActor
+    func testArtworkDecodesInApplicationBundle() async throws {
+        for name in ["PianoLake", "EveningLake"] {
+            let image = try XCTUnwrap(UIImage(named: name, in: .main, compatibleWith: nil), name)
+            XCTAssertGreaterThan(image.size.width * image.scale, 900)
+        }
+        let cover = try XCTUnwrap(Bundle.main.path(forResource: "score-covers", ofType: "webp"))
+        XCTAssertNotNil(UIImage(contentsOfFile: cover))
     }
 
     func testPublicCatalogueAndSearch() {

@@ -38,7 +38,23 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: first-use-${{ matrix.device }}
-          path: ${{ runner.temp }}/first-use
+          path: |
+            ${{ runner.temp }}/first-use/*.log
+            ${{ runner.temp }}/first-use/*.ips
+            ${{ runner.temp }}/first-use/shots/*.png
+            ${{ runner.temp }}/first-use/shots/*.json
+            ${{ runner.temp }}/first-use/shots/*.txt
+          if-no-files-found: warn
+          retention-days: 5
+      - name: Save original screen recording and simulator build
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: playback-${{ matrix.device }}
+          path: |
+            ${{ runner.temp }}/first-use/run.mp4
+            ${{ runner.temp }}/first-use/Qinban-Simulator.zip
+          compression-level: 0
           if-no-files-found: warn
           retention-days: 5
       - name: Run account, catalogue and playback tests

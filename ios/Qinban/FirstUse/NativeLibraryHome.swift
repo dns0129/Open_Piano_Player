@@ -92,7 +92,8 @@ struct NativeLibraryHome: View {
     private var searchBar: some View {
         HStack {
             Image(systemName: "magnifyingglass")
-            TextField(favorites ? "搜索本机收藏" : "搜索曲名、作曲家", text: $journey.query)
+            TextField(favorites ? "搜索本机收藏" : "搜索曲名、作曲家", text: $journey.query,
+                      prompt: Text(favorites ? "搜索本机收藏" : "搜索曲名、作曲家").foregroundColor(LakeColor.ink.opacity(0.67)))
                 .focused($editing).submitLabel(.search).autocorrectionDisabled()
                 .accessibilityIdentifier("library.query")
             if !journey.query.isEmpty {
@@ -108,7 +109,7 @@ struct NativeLibraryHome: View {
         Button { open(piece) } label: {
             ZStack(alignment: .bottomLeading) {
                 GeometryReader { area in
-                    Image("EveningLake").resizable().scaledToFill()
+                    Image("EveningLake", bundle: .main).renderingMode(.original).resizable().scaledToFill()
                         .frame(width: area.size.width, height: area.size.height).clipped()
                     LinearGradient(colors: [.clear, LakeColor.night.opacity(0.88)], startPoint: .top, endPoint: .bottom)
                 }
@@ -147,7 +148,7 @@ struct NativeLibraryHome: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(piece.title).font(.headline).fixedSize(horizontal: false, vertical: true)
                             Text(piece.shortComposer + " · " + piece.level + " · " + piece.meter)
-                                .font(.footnote).foregroundStyle(.secondary)
+                                .font(.footnote).foregroundStyle(LakeColor.ink.opacity(0.68))
                         }
                         Spacer(minLength: 0)
                     }.contentShape(Rectangle())
