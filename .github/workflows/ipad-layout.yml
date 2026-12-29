@@ -1,0 +1,51 @@
+name: iPad layout
+on:
+  workflow_dispatch:
+  push:
+    branches: ["codex/ipad-**"]
+    paths:
+      - "src/**"
+      - "lib/**"
+      - "*.html"
+      - "scripts/check-ipad.mjs"
+      - "scripts/check-store-app.mjs"
+      - ".github/workflows/ipad-layout.yml"
+  pull_request:
+    paths:
+      - "src/practice-layout.*"
+      - "src/discovery.*"
+      - "src/notation.js"
+      - "src/audio-workspace.*"
+      - "scripts/check-ipad.mjs"
+      - ".github/workflows/ipad-layout.yml"
+permissions:
+  contents: read
+concurrency:
+  group: ipad-layout-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tablet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium webkit
+      - run: sudo apt-get install -y fonts-noto-cjk
+      - run: npm run build:hosted
+      - name: iPad touch and resize in Chromium
+        run: node scripts/check-store-app.mjs --ipad
+      - name: iPad touch and resize in WebKit
+        if: ${{ !cancelled() && hashFiles('dist-hosted/commercial.html') != '' }}
+        run: node scripts/check-store-app.mjs --ipad --webkit
+      - name: Keep the iPad screenshots and measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipad-layout
+          path: output/ipad-layout/
+          retention-days: 7

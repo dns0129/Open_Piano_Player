@@ -1,0 +1,187 @@
+// Run with scripts/check-store-app.mjs --ipad [--webkit]. Only the isolated
+// loopback server is reachable. Resize one live tab as in Split View.
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+
+const sizes = [
+  [834, 1194],
+  [1194, 834],
+  [744, 1133],
+  [1024, 768],
+  [768, 1024],
+  [1024, 1366],
+  [1366, 1024],
+  [820, 1080],
+  [1133, 660],
+  [744, 580],
+  [507, 768],
+  [375, 768],
+];
+export async function checkIPad(page, engine) {
+  const folder = "output/ipad-layout/" + engine;
+  await mkdir(folder, { recursive: true });
+  const report = [],
+    issues = [];
+  const visible = (s) => page.locator(s).first().waitFor();
+  const windowSize = async (width, height) => {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => document.fonts.ready);
+    // Wait beyond the score resize debounce. Motion is reduced by this context.
+    await page.waitForTimeout(230);
+  };
+  const shot = async (view, capture = true) => {
+    const { width, height } = page.viewportSize();
+    const name = `${view}-${width}x${height}`;
+    const record = await page.evaluate(() => {
+      const box = (s) => {
+        const el = document.querySelector(s);
+        if (
+          !el ||
+          !el.getClientRects().length ||
+          getComputedStyle(el).visibility !== "visible"
+        )
+          return null;
+        const b = el.getBoundingClientRect();
+        return {
+          x: Math.round(b.x),
+          y: Math.round(b.y),
+          w: Math.round(b.width),
+          h: Math.round(b.height),
+          overflow: el.scrollWidth - el.clientWidth,
+        };
+      };
+      const bars = [
+        ".discover-header",
+        ".discover-feature",
+        ".discover-open",
+        ".app-header",
+        ".practice-layout-bar",
+        ".notation-switch button",
+        "#notation",
+        ".practice-sidebar",
+        ".playback-dock",
+        "#play",
+        "#seek",
+        ".practice-keyboard",
+        ".transcribe-body",
+      ];
+      return {
+        viewport: [innerWidth, innerHeight],
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        boxes: Object.fromEntries(bars.map((s) => [s, box(s)])),
+        rows: [...document.querySelectorAll(".discover-row")].filter(
+          (row) => row.getBoundingClientRect().bottom <= innerHeight,
+        ).length,
+        lines: [
+          ...document.querySelectorAll("#notation .notation-system"),
+        ].filter((row) => {
+          const b = row.getBoundingClientRect(),
+            paper = document.querySelector("#notation").getBoundingClientRect();
+          return b.top >= paper.top && b.bottom <= paper.bottom;
+        }).length,
+        errors: document.querySelectorAll(".notation-error").length,
+      };
+    });
+    report.push({ name, ...record });
+    if (capture) await page.screenshot({ path: folder + "/" + name + ".png" });
+    const check = (condition, label) => {
+      if (!condition) issues.push(name + " " + label);
+    };
+    check(
+      record.overflow <= 1 && record.viewport[0] === width,
+      "horizontal overflow",
+    );
+    check(!record.errors, "engraving error");
+    const b = record.boxes;
+    if (b["#notation"]) {
+      for (const s of [
+        ".practice-layout-bar",
+        "#play",
+        "#seek",
+        ".playback-dock",
+        "#notation",
+      ]) {
+        const item = b[s];
+        check(
+          item &&
+            item.x >= -1 &&
+            item.x + item.w <= width + 1 &&
+            item.y >= -1 &&
+            item.y + item.h <= height + 1,
+          s + " outside viewport",
+        );
+      }
+      check(
+        b["#notation"].y + b["#notation"].h <= b[".playback-dock"].y + 1,
+        "controls overlap paper",
+      );
+    }
+  };
+  try {
+    await windowSize(...sizes[0]);
+    await page.goto("/");
+    await visible(".discover-open");
+    for (const [w, h] of sizes) {
+      await windowSize(w, h);
+      await shot("home", [834, 1194, 744, 1024, 507].includes(w));
+    }
+    await windowSize(...sizes[0]);
+    await page.fill("#discover-query", "爱丽丝 贝多芬");
+    assert.equal(await page.locator(".discover-row").count(), 1);
+    await page.tap(".discover-heart");
+    await page.tap('[data-notation="numbered"]');
+    await page.tap(".discover-open");
+    await visible("#notation [data-mode=numbered] svg");
+    for (const [w, h] of sizes) {
+      await windowSize(w, h);
+      await shot("numbered", [834, 1194, 744, 1024, 507, 1366].includes(w));
+    }
+    await windowSize(834, 1194);
+    await page.tap('.practice-layout-bar [data-layout="sidebar"]');
+    await visible("#tempo-number");
+    await shot("settings");
+    await page.keyboard.press("Escape");
+    await windowSize(1194, 834);
+    await page.tap('.practice-layout-bar [data-layout="keyboard"]');
+    await visible(".piano-key");
+    await shot("keyboard");
+    await page.tap('.practice-layout-bar [data-layout="keyboard"]');
+    await page.tap('.notation-switch [data-mode="staff"]');
+    await visible("#notation [data-mode=staff] svg");
+    await page.locator("#seek").evaluate((t) => {
+      t.value = String(Number(t.max) * 0.47);
+      t.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const seek = await page.inputValue("#seek");
+    assert.ok(Number(seek) > 0);
+    for (const [w, h] of [
+      [1194, 834],
+      [834, 1194],
+      [507, 768],
+      [1366, 1024],
+    ]) {
+      await windowSize(w, h);
+      await visible("#notation [data-mode=staff] svg");
+      assert.equal(await page.inputValue("#seek"), seek);
+      await shot("staff");
+    }
+    await page.goto("/practice.html?view=audio");
+    await visible("#choose-audio");
+    for (const [w, h] of [
+      [1194, 834],
+      [834, 1194],
+      [744, 580],
+      [507, 768],
+    ]) {
+      await windowSize(w, h);
+      await shot("audio");
+    }
+    assert.deepEqual(issues, []);
+    console.log("PASS", engine, report.length, "tablet states");
+  } finally {
+    await writeFile(
+      folder + "/report.json",
+      JSON.stringify({ issues, report }, null, 2),
+    );
+  }
+}

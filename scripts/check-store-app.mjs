@@ -588,14 +588,19 @@ try {
     executablePath,
   });
   const guest = await tab();
-  await recovery(guest);
-  await browse(guest);
-  await guest.context().close();
-  const author = await tab("author"),
-    reader = await tab("reader"),
-    operator = await tab("reviewer");
-  await discussion(author, reader, operator);
-  await transcribe(author);
+  if (process.argv.includes("--ipad")) {
+    const { checkIPad } = await import("./check-ipad.mjs");
+    await checkIPad(guest, webkitMode ? "webkit" : "chromium");
+  } else {
+    await recovery(guest);
+    await browse(guest);
+    await guest.context().close();
+    const author = await tab("author"),
+      reader = await tab("reader"),
+      operator = await tab("reviewer");
+    await discussion(author, reader, operator);
+    await transcribe(author);
+  }
   assert.deepEqual(errors, []);
   console.log(
     "PASS  " + (webkitMode ? "WebKit" : "Chromium") + " 无页面错误和外部请求",
