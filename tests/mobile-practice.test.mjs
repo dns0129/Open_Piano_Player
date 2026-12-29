@@ -157,6 +157,116 @@ test("iPad keeps the selected first-page measure in view across keyboard and Spl
   });
 });
 
+test("four complete measures stay together even when a row contains dense accidentals", () => {
+  const score = sixteenths(19);
+  for (const width of [460, 730, 840, 1250]) {
+    for (const mode of ["staff", "numbered"]) {
+      const lines = planSystems(score, width, mode, {
+        measuresPerLine: 4,
+        numberedWidth: (i) => (i % 2 ? 770 : 350),
+      });
+      assert.deepEqual(
+        lines.map((line) => line.bars.length),
+        [4, 4, 4, 4, 3],
+      );
+      assert.deepEqual(
+        lines.flatMap((line) => line.bars.map((bar) => bar.index)),
+        Array.from({ length: 19 }, (_, i) => i),
+      );
+      for (const { bars, width } of lines) {
+        assert.ok(
+          bars.every((bar) => bar.width - bar.prefix >= bar.weight - 0.01),
+        );
+        assert.ok(
+          bars.at(-1).endX < width,
+          "the final barline must be on the paper",
+        );
+      }
+    }
+  }
+});
+
+test("iPad practice fits four systems, turns by 16 measures and keeps a short final page", async () => {
+  await withDOM(800, async (host) => {
+    const previous = {
+      ResizeObserver: globalThis.ResizeObserver,
+      requestAnimationFrame: globalThis.requestAnimationFrame,
+    };
+    let resize, renderer;
+    try {
+      globalThis.requestAnimationFrame = (callback) => {
+        callback();
+        return 1;
+      };
+      globalThis.ResizeObserver = class {
+        constructor(fn) {
+          resize = fn;
+        }
+        observe() {}
+        disconnect() {}
+      };
+      Object.assign(window, { innerWidth: 834, innerHeight: 1194 });
+      Object.defineProperty(host, "clientHeight", {
+        value: 948,
+        writable: true,
+      });
+      host.scrollTo = ({ top }) => {
+        host.scrollTop = top;
+        host.dispatchEvent(new window.Event("scroll"));
+      };
+      const score = sixteenths(33);
+      score.notes = score.notes.filter((_, i) => i % 16 === 0);
+      const pages = [];
+      renderer = renderNotation(host, score, {
+        overflow: "scroll",
+        mode: "numbered",
+        showHelp: false,
+        onPageChange: (index, count) => pages.push([index, count]),
+      });
+      const groups = () =>
+        [...host.querySelectorAll(".notation-page")].map((page) =>
+          [...page.querySelectorAll(".notation-system")].map(
+            (row) => row.querySelectorAll(".notation-measure").length,
+          ),
+        );
+      assert.deepEqual(groups(), [[4, 4, 4, 4], [4, 4, 4, 4], [1]]);
+      assert.equal(host.querySelector(".notation-row"), null);
+      renderer.setBeat(0);
+      renderer.turnPage(1);
+      assert.equal(host.scrollTop, 948);
+      assert.equal(host.querySelector(".is-current").dataset.measure, "0");
+      assert.deepEqual(pages.at(-1), [1, 3]);
+      Object.assign(window, { innerWidth: 1194, innerHeight: 834 });
+      host.clientHeight = 540;
+      host.clientWidth = 910;
+      resize();
+      await new Promise((resolve) => setTimeout(resolve, 115));
+      assert.equal(
+        host.scrollTop,
+        540,
+        "a manual page turn is anchored to music, not pixels",
+      );
+      renderer.turnPage(1);
+      renderer.turnPage(1);
+      assert.equal(host.scrollTop, 1080, "do not turn past a partial page");
+      assert.deepEqual(pages.at(-1), [2, 3]);
+      renderer.setBeat(0, { reveal: true });
+      assert.equal(host.scrollTop, 0);
+      renderer.setBeat(16 * 4, { reveal: true });
+      assert.equal(host.scrollTop, 540);
+      assert.equal(renderer.paged, true);
+      renderer.setZoom(1.15);
+      assert.equal(renderer.paged, false);
+      renderer.setZoom(1);
+      assert.deepEqual(groups(), [[4, 4, 4, 4], [4, 4, 4, 4], [1]]);
+      assert.equal(host.querySelectorAll(".notation-measure").length, 33);
+    } finally {
+      renderer?.destroy();
+      Object.assign(globalThis, previous);
+    }
+  });
+});
+
 test("a phone-width practice score never shrinks a dense bar below the readable size; it scrolls sideways instead", async () => {
   await withDOM(360, async (host) => {
     const score = sixteenths(3);

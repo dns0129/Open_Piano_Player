@@ -33,6 +33,7 @@ import {
   fontsReady,
   NOTATION_ZOOM_STEPS,
   clampNotationZoom,
+  isTabletScoreWindow,
 } from "./notation.js";
 import { createPracticeMemory } from "./practice-memory.js";
 import { createPracticeSession } from "./practice-session.js";
@@ -342,6 +343,9 @@ function setScore(
   applySection(scoreSection(score));
   state.document = readScoreDocument(score);
   state.score = toPracticeScore(state.document);
+  // Start each piano piece as a full page on a tablet, even if the viewer
+  // previously enlarged one particular passage on another device size.
+  if (state.section === "piano" && isTabletScoreWindow(window)) state.zoom = 1;
   state.openRevision = revision;
   state.opening = false;
   state.publicId = publicScore;
@@ -582,13 +586,16 @@ ${state.section === "piano" ? zoomControl() : ""}
 <div class="practice-keyboard-panel practice-fold"><div>${state.section === "guitar" ? guitarFretboard() : practiceKeyboard()}</div></div>`;
 }
 function zoomControl() {
-  return `<div class="score-zoom" role="group" aria-label="谱面大小"><button data-zoom-step="-1" aria-label="缩小谱面" title="缩小谱面">A</button><output data-zoom-value aria-live="polite">${Math.round(state.zoom * 100)}%</output><button data-zoom-step="1" aria-label="放大谱面" title="放大谱面">A</button></div>`;
+  return `<div class="score-zoom" role="group" aria-label="谱面大小"><button data-zoom-step="-1" aria-label="缩小谱面" title="缩小谱面">A</button><button data-zoom-value title="恢复默认谱面大小" aria-label="恢复默认谱面大小" aria-live="polite">${Math.round(state.zoom * 100)}%</button><button data-zoom-step="1" aria-label="放大谱面" title="放大谱面">A</button></div>`;
 }
 function refreshZoomUI() {
   const adjustable = Boolean(state.renderer?.setZoom);
-  $$("[data-zoom-value]").forEach(
-    (output) => (output.textContent = `${Math.round(state.zoom * 100)}%`),
-  );
+  $$("[data-zoom-value]").forEach((button) => {
+    const value = `${Math.round(state.zoom * 100)}%`;
+    button.textContent = value;
+    button.disabled = !adjustable;
+    button.setAttribute("aria-label", `当前谱面大小 ${value}，恢复默认大小`);
+  });
   $$("[data-zoom-step]").forEach((button) => {
     const up = button.dataset.zoomStep === "1";
     button.disabled =
@@ -603,11 +610,8 @@ function setZoom(value, applied = false) {
   state.zoom = clampNotationZoom(value);
   if (!applied)
     state.zoom = state.renderer?.setZoom?.(state.zoom) ?? state.zoom;
-  try {
-    localStorage.setItem("qinban-score-zoom", JSON.stringify(state.zoom));
-  } catch {
-    /* The size still applies for this visit. */
-  }
+  if (!isTabletScoreWindow(window))
+    savePreference("qinban-score-zoom", state.zoom);
   refreshZoomUI();
 }
 function stepZoom(direction) {
@@ -830,8 +834,7 @@ function bindNotationModes() {
     picker.value = mode;
     for (const button of buttons)
       button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
-    state.renderer?.destroy();
-    drawNotation();
+    redrawNotation();
     scheduleWarmUp();
   }
   picker.onchange = () => change(picker.value);
@@ -875,6 +878,9 @@ function bindPractice() {
   $$("[data-zoom-step]").forEach(
     (button) =>
       (button.onclick = () => stepZoom(Number(button.dataset.zoomStep))),
+  );
+  $$("[data-zoom-value]").forEach(
+    (button) => (button.onclick = () => setZoom(1)),
   );
   if ($("#keep-awake"))
     $("#keep-awake").onchange = (e) => {
@@ -968,8 +974,7 @@ function bindPractice() {
   $("#loop-end").onchange = applyLoop;
   $("#follow").onchange = (e) => {
     state.follow = e.target.checked;
-    state.renderer?.destroy();
-    drawNotation();
+    redrawNotation();
   };
   if ($("#show-fingering"))
     $("#show-fingering").onchange = (e) => {
@@ -982,8 +987,7 @@ function bindPractice() {
       } catch {
         /* Preferences are optional. */
       }
-      state.renderer?.destroy();
-      drawNotation();
+      redrawNotation();
     };
   $("#transpose-up").onclick = () => transpose(1);
   $("#transpose-down").onclick = () => transpose(-1);
@@ -1212,7 +1216,13 @@ function scoreHeading(paper, score) {
   };
 }
 
-function drawNotation() {
+function redrawNotation() {
+  const first = state.renderer?.firstPageMeasure;
+  state.renderer?.destroy();
+  drawNotation(first);
+}
+
+function drawNotation(firstPageMeasure) {
   try {
     const paper = $("#notation");
     paper.parentElement.querySelector(".practice-score-heading")?.remove();
@@ -1246,6 +1256,7 @@ function drawNotation() {
     if (!state.renderer.paged) placeHeading();
     refreshIcons();
     state.renderer.setBeat(state.beat);
+    state.renderer.restorePage?.(firstPageMeasure);
     refreshZoomUI();
   } catch (e) {
     $("#notation").innerHTML =

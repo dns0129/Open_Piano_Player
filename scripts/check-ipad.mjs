@@ -49,6 +49,10 @@ export async function checkScorePage(page, name, first, mode, issues) {
         return (
           rows[0]?.querySelector(".notation-measure[data-measure]")?.dataset
             .measure === String(first - 1) &&
+          rows[0]?.closest(".notation-page")?.clientHeight ===
+            paper.clientHeight &&
+          document.querySelector(".score-pagination output")?.textContent ===
+            `${(first - 1) / 16 + 1} / 7` &&
           rows.every((row) => row.querySelector("svg")) &&
           Math.abs(paper.scrollTop - ((first - 1) / 16) * paper.clientHeight) <=
             1
@@ -85,6 +89,30 @@ export async function checkScorePage(page, name, first, mode, issues) {
       rows.push({
         box: rect(box),
         svg: ink && rect(ink),
+        viewBox: svg?.getAttribute("viewBox"),
+        outside:
+          ink &&
+          measures
+            .filter((m) => !inside(m.getBoundingClientRect(), ink))
+            .map((m) => ({
+              index: Number(m.dataset.measure) + 1,
+              box: rect(m.getBoundingClientRect()),
+              parts: [...m.children]
+                .filter((el) => {
+                  const bounds = el.getBoundingClientRect();
+                  return (
+                    bounds.width > 0 &&
+                    bounds.height > 0 &&
+                    !inside(bounds, ink)
+                  );
+                })
+                .map((el) => [
+                  el.tagName,
+                  el.getAttribute("class"),
+                  rect(el.getBoundingClientRect()),
+                ])
+                .slice(0, 6),
+            })),
         bars: measures.map((m) => Number(m.dataset.measure) + 1),
         complete:
           inside(box, bounds) &&
@@ -611,6 +639,21 @@ export async function checkIPad(page, engine, sample) {
         JSON.stringify([start, end, height]),
     );
     await shot("manual", true, 65);
+    // Viewing a different page should not seek the recording or jump back
+    // to the playhead on a notation change or on a round trip through zoom.
+    const parked = await page.inputValue("#seek");
+    await page.tap('.notation-switch [data-mode="numbered"]');
+    scoreMode = "numbered";
+    await shot("numbered-manual", true, 65);
+    await page.tap('.practice-layout-bar [data-zoom-step="1"]');
+    await visible("#notation .notation-system svg");
+    assert.equal(await page.locator("#notation .notation-page").count(), 0);
+    await page.tap(".practice-layout-bar [data-zoom-value]");
+    await shot("numbered-reset", true, 65);
+    await page.tap('.notation-switch [data-mode="staff"]');
+    scoreMode = "staff";
+    await shot("staff-restored", true, 65);
+    assert.equal(await page.inputValue("#seek"), parked);
     await page.goto("/practice.html?view=audio");
     await visible("#choose-audio");
     for (const [w, h] of [

@@ -1077,7 +1077,7 @@
   }
   .has-practice
     .practice-layout-bar
-    > .score-zoom:has(button:disabled + output + button:disabled),
+    > .score-zoom:has([data-zoom-value]:disabled),
   .has-practice:not(.settings-overlay) .sidebar-zoom-row {
     display: none;
   }
@@ -1089,7 +1089,7 @@
   .has-practice .score-zoom button:first-child {
     font-size: 14px;
   }
-  .has-practice .score-zoom output {
+  .has-practice .score-zoom [data-zoom-value] {
     font-size: 13px;
     line-height: 30px;
     min-width: 50px;
@@ -1373,7 +1373,7 @@
   .score-zoom button:not(:disabled):active {
     background: var(--surface-3);
   }
-  .score-zoom output {
+  .score-zoom [data-zoom-value] {
     min-width: 44px;
     padding: 0 2px;
     text-align: center;
@@ -1400,7 +1400,7 @@
     width: 40px;
     height: 40px;
   }
-  .score-zoom output {
+  .score-zoom [data-zoom-value] {
     line-height: 40px;
   }
 }
@@ -1792,6 +1792,7 @@
   }
   .notation-page {
     display: grid;
+    height: var(--notation-page-height);
     grid-template-columns: minmax(0, 1fr);
     box-sizing: border-box;
     flex: none;

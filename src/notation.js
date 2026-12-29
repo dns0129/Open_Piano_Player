@@ -38,6 +38,13 @@ const ZOOM_MIN = 0.6,
 const MIN_FIT = 0.8;
 const SYSTEMS_PER_PAGE = 4;
 const PAGE_GAP = 4;
+export function isTabletScoreWindow(viewport) {
+  return (
+    viewport.innerWidth >= 500 &&
+    viewport.innerWidth <= 1400 &&
+    viewport.innerHeight >= 500
+  );
+}
 export const clampNotationZoom = (value) =>
   Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Number(value) || 1));
 // Keep the awaitable interface used by renderers, tests and print. A visit
@@ -302,6 +309,7 @@ function renderSystems(container, score, options, derived) {
     pageSize = 0,
     pageCount = 0,
     pageIndex = 0,
+    magnifiedMeasure,
     beatNow = 0,
     currentIndex = -1,
     destroyed = false,
@@ -326,9 +334,7 @@ function renderSystems(container, score, options, derived) {
       !options.onPageChange ||
       zoom > 1 ||
       !["numbered", "staff"].includes(mode) ||
-      window.innerWidth < 500 ||
-      window.innerWidth > 1400 ||
-      window.innerHeight < 500
+      !isTabletScoreWindow(window)
     )
       return 0;
     return Math.round(4 / zoom);
@@ -349,6 +355,9 @@ function renderSystems(container, score, options, derived) {
       pageIndex = target;
       options.onPageChange(target, pageCount);
     }
+    // A rotation may arrive before the first scroll event of a page turn.
+    // Anchor immediately and leave playback at its own position.
+    readingPosition = pageAnchor(target);
     if (Math.abs(container.scrollTop - top) < 0.5) return;
     if (animate) container.scrollTo({ top, behavior: scrollBehavior() });
     else container.scrollTop = top;
@@ -1240,6 +1249,19 @@ function renderSystems(container, score, options, derived) {
       class: "notation-cursor",
     });
     svg.insertBefore(system.cursor, svg.firstChild);
+    if (pageSize && typeof svg.getBBox === "function") {
+      // Stems, slurs, accidentals and music-font metrics can extend past
+      // the planned stave. Fit the engraved ink, not just its nominal box.
+      const ink = svg.getBBox();
+      const left = Math.min(0, Math.floor(ink.x) - 1);
+      const top = Math.min(0, Math.floor(ink.y) - 1);
+      const right = Math.max(system.width, Math.ceil(ink.x + ink.width) + 1);
+      const bottom = Math.max(height, Math.ceil(ink.y + ink.height) + 1);
+      svg.setAttribute(
+        "viewBox",
+        `${left} ${top} ${right - left} ${bottom - top}`,
+      );
+    }
     if (options.editGrid)
       options.onEditLayout?.({
         svg,
@@ -1860,18 +1882,18 @@ function renderSystems(container, score, options, derived) {
   // Remember the reader's place *before* the width changes. By the time the
   // resize observer fires, SVGs have already stretched to the new paper, and
   // the old scroll offset may now point at a completely different measure.
+  function pageAnchor(page) {
+    if (currentIndex >= 0 && Math.floor(currentIndex / pageSize) === page)
+      return currentIndex === 0
+        ? { start: true }
+        : { measure: currentIndex, center: 0.5 };
+    return page === 0
+      ? { start: true }
+      : { measure: page * pageSize, ratio: 0 };
+  }
   function captureAnchor() {
     if (!systems.length || !container.getBoundingClientRect) return null;
-    if (pageSize) {
-      const page = visiblePage();
-      if (currentIndex >= 0 && Math.floor(currentIndex / pageSize) === page)
-        return currentIndex === 0
-          ? { start: true }
-          : { measure: currentIndex, center: 0.5 };
-      return page === 0
-        ? { start: true }
-        : { measure: page * pageSize, ratio: 0 };
-    }
+    if (pageSize) return pageAnchor(visiblePage());
     const atStart = container.scrollTop <= 0;
     if (atStart && currentIndex <= 0) return { start: true };
     const { top, bottom, height } = container.getBoundingClientRect();
@@ -1998,6 +2020,11 @@ function renderSystems(container, score, options, derived) {
     options.onPageChange?.(pageIndex, pageCount);
     measuredWidth = container.clientWidth || 0;
     measuredHeight = container.clientHeight || 0;
+    if (pageSize)
+      systemsHost.style.setProperty(
+        "--notation-page-height",
+        measuredHeight + "px",
+      );
     const available = scrollable
       ? contentWidth()
       : Math.max(240, Math.floor(container.clientWidth || 800));
@@ -2066,7 +2093,6 @@ function renderSystems(container, score, options, derived) {
             "aria-label",
             `第 ${number + 1} 页，第 ${number * pageSize + 1} 至 ${Math.min(measureCount, (number + 1) * pageSize)} 小节`,
           );
-          page.style.height = measuredHeight + "px";
           page.style.gap = page.style.paddingBlock = PAGE_GAP + "px";
           page.style.gridTemplateRows = `repeat(${SYSTEMS_PER_PAGE}, minmax(0, 1fr))`;
           systemsHost.append(page);
@@ -2212,6 +2238,13 @@ function renderSystems(container, score, options, derived) {
     typeof ResizeObserver !== "undefined"
       ? new ResizeObserver(() => {
           clearTimeout(resizeTimer);
+          // Resize all four cells together during the piano's opening
+          // animation. Re-engrave only after the panel has settled.
+          if (!destroyed && pageSize)
+            systemsHost.style.setProperty(
+              "--notation-page-height",
+              container.clientHeight + "px",
+            );
           if (
             destroyed ||
             (tabletLineCount() * SYSTEMS_PER_PAGE === pageSize &&
@@ -2234,7 +2267,17 @@ function renderSystems(container, score, options, derived) {
   function setZoom(value, notify = false) {
     const next = Math.round(clampNotationZoom(value) * 100) / 100;
     if (destroyed || !scrollable || Math.abs(next - zoom) < 0.001) return zoom;
-    const anchor = captureAnchor();
+    let anchor = captureAnchor();
+    if (pageSize && next > 1) magnifiedMeasure = anchor?.measure;
+    if (!pageSize && next <= 1 && magnifiedMeasure !== undefined) {
+      // The first line of a larger continuous view can start one or two
+      // bars before the old page break. Keep that page unless the reader
+      // actually moved away from its first line.
+      const original = measures[magnifiedMeasure]?.system;
+      if (original && original === measures[anchor?.measure]?.system)
+        anchor = { measure: magnifiedMeasure };
+      magnifiedMeasure = undefined;
+    }
     zoom = next;
     rebuild();
     restoreAnchor(anchor);
@@ -2309,6 +2352,14 @@ function renderSystems(container, score, options, derived) {
     setZoom,
     get paged() {
       return !!pageSize;
+    },
+    get firstPageMeasure() {
+      return pageSize ? pageIndex * pageSize : undefined;
+    },
+    restorePage(measure) {
+      if (!pageSize || !Number.isInteger(measure) || destroyed) return;
+      cancelAnimationFrame(scrollFrame);
+      showPage(Math.floor(measure / pageSize));
     },
     get zoom() {
       return zoom;
