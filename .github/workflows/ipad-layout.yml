@@ -223,6 +223,15 @@ jobs:
            for (const mode of ['numbered','staff']) {
             await page.tap('[data-audio-notation="'+mode+'"]')
             await page.locator('[data-score-result] [data-mode="'+mode+'"] svg').first().waitFor()
+            await page.waitForFunction(()=>{
+              const node=document.querySelector('[data-score-result]')
+              const box=node.getBoundingClientRect()
+              const shown=Array.from(node.querySelectorAll('.notation-system')).filter(row=>{
+                const r=row.getBoundingClientRect()
+                return r.top<box.bottom-1 && r.bottom>box.top+1
+              })
+              return shown.length>0 && shown.every(row=>row.querySelector('svg .notation-measure')) && !node.querySelector('.notation-error')
+            },null,{timeout:5000})
             await shot('preview-'+mode)
            }
            await page.tap('[data-audio-save]')
@@ -238,15 +247,31 @@ jobs:
            for (const mode of ['numbered','staff']) {
             await page.tap('.notation-switch [data-mode="'+mode+'"]')
             await page.waitForSelector('#notation [data-mode="'+mode+'"] svg')
-            if(mode==='staff')await page.setViewportSize({width:1194,height:834})
+            if(mode==='staff'){
+             await page.setViewportSize({width:1194,height:834})
+             await page.waitForFunction(()=>{
+               const paper=document.querySelector('#notation')
+               const bar=document.querySelector('.playback-dock')
+               return innerWidth===1194 && innerHeight===834 && parseFloat(document.documentElement.style.getPropertyValue('--app-height'))===innerHeight &&
+                 bar.getBoundingClientRect().bottom<=innerHeight+1 && paper.getBoundingClientRect().bottom<=bar.getBoundingClientRect().top+1
+             },null,{timeout:3500})
+             await page.evaluate(()=>document.fonts.ready)
+             await page.waitForTimeout(250)
+            }
             for(const first of (mode==='numbered'?[1,17,33]:[33,17,1])){
               if((mode==='numbered' && first!==1)||(mode==='staff' && first!==33))
                 await page.tap('[data-page-step="'+(mode==="numbered"?1:-1)+'"]')
               const label=mode+'-turn-'+first
-              const score=await checkScorePage(page,label,first,mode,report.issues,48)
-              report.pages.push({label,score})
-              console.log(engine,label,score.counter,score.rows.map(row=>row.bars.length))
+              const measured=await checkScorePage(page,label,first,mode,report.issues,48)
+              const viewport=page.viewportSize()
+              assert.ok(measured.paper[3]<=viewport.height+1 && measured.paper[2]<=viewport.width+1)
               await shot(label)
+              await page.waitForTimeout(280)
+              const score=await checkScorePage(page,label,first,mode,report.issues,48)
+              assert.deepEqual(score.paper,measured.paper)
+              assert.deepEqual(score.rows.map(r=>r.box),measured.rows.map(r=>r.box))
+              report.pages.push({label,score,viewport})
+              console.log(engine,label,score.counter,score.rows.map(row=>row.bars.length))
               assert.deepEqual(report.issues,[])
             }
            }
