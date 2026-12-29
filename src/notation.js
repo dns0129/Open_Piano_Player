@@ -1802,6 +1802,7 @@ function renderSystems(container, score, options, derived) {
   // layout (rotation, size change) reopens at the same bar.
   function captureAnchor() {
     if (!systems.length || !container.getBoundingClientRect) return null;
+    if (container.scrollTop <= 0) return { start: true };
     const top = container.getBoundingClientRect().top;
     for (const system of systems) {
       const box = system.host.getBoundingClientRect();
@@ -1814,6 +1815,10 @@ function renderSystems(container, score, options, derived) {
     return null;
   }
   function restoreAnchor(anchor) {
+    if (anchor?.start) {
+      container.scrollTop = 0;
+      return;
+    }
     const system = anchor && measures[anchor.measure]?.system;
     if (!system) return;
     const box = system.host.getBoundingClientRect(),

@@ -1,3 +1,4 @@
+import "./viewport.js";
 import { assetURL, brandMarkURL } from "../lib/asset-url.mjs";
 import { PUBLIC_SCORE_IDS } from "../lib/discovery-catalog.mjs";
 import { capabilities } from "./capabilities.js";

@@ -138,6 +138,7 @@ function readout(a, guest) {
       <button type="button" class="button quiet" data-open-score>去练习${icon("arrow-right")}</button>
     </div>
     <div data-score-result class="transcribe-sheet" aria-label="转谱预览" tabindex="0"></div>
+    <div class="transcribe-review">
     <div data-proof>${proofTools(a)}</div>
     <div class="transcribe-actions">
       ${guest ? "" : `<button type="button" class="button primary" data-audio-save ${a.saving || a.saved ? "disabled" : ""}>${icon(a.saved ? "check" : "library")}${a.saved ? "已保存到曲库" : a.saving ? "保存中…" : "保存到我的曲库"}</button>`}
@@ -145,6 +146,7 @@ function readout(a, guest) {
     </div>
     <p class="transcribe-hint">${guest ? "可导出 PDF、MusicXML 或 MIDI。离开前请保存。" : "只保存曲谱和校对提示，原录音留在设备上。"}</p>
     <p class="transcribe-error" data-audio-message role="alert"></p>
+    </div>
   </div>`;
 }
 
@@ -242,10 +244,12 @@ export function createAudioWorkspace({
       <form id="transcribe-form" novalidate>
         ${a.result && !busy ? `<button class="transcribe-edit" type="button" aria-expanded="${!!a.edit}" aria-controls="transcribe-options">${icon("sliders-horizontal")}调整片段与节拍${icon("chevron-down")}</button>` : ""}
         <fieldset id="transcribe-options" ${busy || (a.result && !a.edit) ? "hidden" : ""} ${busy || a.saving ? "disabled" : ""}>
-          ${sourceView(a)}
+          <div class="transcribe-source">${sourceView(a)}</div>
+          <div class="transcribe-preferences">
           ${settingsView(a)}
           ${!a.file ? '<p class="transcribe-hint">建议使用清晰的独奏录音。人声和复杂伴奏可能影响准确度。</p>' : ""}
           ${a.info && !busy ? `<button type="submit" class="button primary" id="start-transcription">${icon("audio-lines")}<span>${a.result ? "重新排谱" : "开始转谱"}</span></button>` : ""}
+          </div>
         </fieldset>
         ${
           busy

@@ -1,3 +1,4 @@
+import "./viewport.js";
 import "./score-workbench.css";
 import { createAccountClient, createHostedLibrary } from "./accounts/client.js";
 import { createAudioWorkspace } from "./audio-workspace.js";
@@ -560,6 +561,7 @@ function practiceView() {
   return `<div class="practice-layout-bar" role="group" aria-label="乐谱工具">
 <div class="layout-buttons"><button data-layout="sidebar" aria-controls="practice-sidebar" aria-label="练习设置" title="展开或收起练习设置">${icon("panel-left-close")}</button></div>
 <div class="notation-switch" role="group" aria-label="谱式">${notationChoices()}</div>
+${state.section === "piano" ? zoomControl() : ""}
 <div class="layout-buttons">
 <button data-print-score aria-label="打印乐谱" title="打印乐谱">${icon("printer")}<span>打印</span></button>
 <button data-layout="topbar" aria-controls="app-header" aria-label="顶栏导航" title="展开或收起顶栏导航">${icon("panel-top")}<span>顶栏</span></button>

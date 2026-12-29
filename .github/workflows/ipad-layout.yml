@@ -49,3 +49,7 @@ jobs:
           name: ipad-layout
           path: output/ipad-layout/
           retention-days: 7
+      - name: Verify phone and desktop flows
+        run: |
+          node scripts/check-store-app.mjs
+          node scripts/check-store-app.mjs --webkit

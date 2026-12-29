@@ -1,0 +1,37 @@
+name: iPad WKWebView layout
+on:
+  workflow_dispatch:
+  push:
+    branches: ["codex/ipad-**"]
+    paths:
+      - ".github/workflows/ipad-simulator.yml"
+      - "ios/check-ipad-simulator.sh"
+      - "ios/QinbanTests/iPadLayoutTests.swift"
+permissions:
+  contents: read
+concurrency:
+  group: ipad-simulator-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  layout:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Install XcodeGen
+        run: command -v xcodegen || brew install xcodegen
+      - name: Build the offline site and verify iPad layouts
+        run: bash ios/check-ipad-simulator.sh
+      - name: Save screenshots, viewport measurements and test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipad-layout-${{ github.sha }}
+          path: ${{ runner.temp }}/ipad-layout
+          if-no-files-found: warn
+          retention-days: 7

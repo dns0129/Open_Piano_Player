@@ -17,7 +17,7 @@ const sizes = [
   [507, 768],
   [375, 768],
 ];
-export async function checkIPad(page, engine) {
+export async function checkIPad(page, engine, sample) {
   const folder = "output/ipad-layout/" + engine;
   await mkdir(folder, { recursive: true });
   const report = [],
@@ -26,6 +26,12 @@ export async function checkIPad(page, engine) {
   const windowSize = async (width, height) => {
     await page.setViewportSize({ width, height });
     await page.evaluate(() => document.fonts.ready);
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
     // Wait beyond the score resize debounce. Motion is reduced by this context.
     await page.waitForTimeout(230);
   };
@@ -67,6 +73,10 @@ export async function checkIPad(page, engine) {
       ];
       return {
         viewport: [innerWidth, innerHeight],
+        visualHeight: window.visualViewport?.height,
+        cssHeight:
+          document.documentElement.style.getPropertyValue("--app-height"),
+        scroll: document.getElementById("notation")?.scrollTop,
         overflow: document.documentElement.scrollWidth - innerWidth,
         boxes: Object.fromEntries(bars.map((s) => [s, box(s)])),
         rows: [...document.querySelectorAll(".discover-row")].filter(
@@ -85,7 +95,17 @@ export async function checkIPad(page, engine) {
     report.push({ name, ...record });
     if (capture) await page.screenshot({ path: folder + "/" + name + ".png" });
     const check = (condition, label) => {
-      if (!condition) issues.push(name + " " + label);
+      if (!condition) {
+        issues.push(name + " " + label);
+        console.error(
+          name,
+          label,
+          record.viewport,
+          record.visualHeight,
+          record.cssHeight,
+          record.boxes[".playback-dock"],
+        );
+      }
     };
     check(
       record.overflow <= 1 && record.viewport[0] === width,
@@ -94,6 +114,8 @@ export async function checkIPad(page, engine) {
     check(!record.errors, "engraving error");
     const b = record.boxes;
     if (b["#notation"]) {
+      if (view === "numbered")
+        check(record.scroll < 2, "score title clipped after rotation");
       for (const s of [
         ".practice-layout-bar",
         "#play",
@@ -137,6 +159,12 @@ export async function checkIPad(page, engine) {
       await shot("numbered", [834, 1194, 744, 1024, 507, 1366].includes(w));
     }
     await windowSize(834, 1194);
+    const scale = page.locator(".practice-layout-bar [data-zoom-value]");
+    const initial = await scale.innerText();
+    await page.tap('.practice-layout-bar [data-zoom-step="1"]');
+    assert.notEqual(await scale.innerText(), initial);
+    await page.tap('.practice-layout-bar [data-zoom-step="-1"]');
+    assert.equal(await scale.innerText(), initial);
     await page.tap('.practice-layout-bar [data-layout="sidebar"]');
     await visible("#tempo-number");
     await shot("settings");
@@ -175,6 +203,30 @@ export async function checkIPad(page, engine) {
     ]) {
       await windowSize(w, h);
       await shot("audio");
+    }
+    await windowSize(1194, 834);
+    await page.setInputFiles("#audio-input", {
+      buffer: sample,
+      name: "钢琴课录音 · 第二次练习（右手旋律与左手和弦校对）.wav",
+      mimeType: "audio/wav",
+    });
+    await visible("#start-transcription");
+    await shot("clip");
+    await page.tap("#start-transcription");
+    await page
+      .locator(".transcribe-sheet [data-mode=numbered] svg")
+      .first()
+      .waitFor({ timeout: 90000 });
+    await shot("result");
+    await page.tap("[data-proof-toggle]");
+    await visible('[data-proof-toggle][aria-expanded="true"]');
+    for (const [w, h] of [
+      [1194, 834],
+      [834, 1194],
+      [507, 768],
+    ]) {
+      await windowSize(w, h);
+      await shot("proof");
     }
     assert.deepEqual(issues, []);
     console.log("PASS", engine, report.length, "tablet states");

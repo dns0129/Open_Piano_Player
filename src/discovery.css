@@ -12,7 +12,7 @@ body:has(.discovery) {
   --nav-height: 0px;
   --preview-height: 0px;
   height: 100vh;
-  height: 100dvh;
+  height: var(--app-height, 100dvh);
   display: flex;
   flex-direction: column;
   padding-bottom: calc(var(--nav-height) + var(--discover-safe));
@@ -683,7 +683,7 @@ body:has(.discovery) {
     margin-left: 0;
   }
 }
-@media (max-width: 880px) {
+@media (max-width: 740px) {
   .discover-songs {
     grid-template-columns: 1fr;
   }
@@ -700,8 +700,6 @@ body:has(.discovery) {
   .discover-row .discover-play {
     margin-left: 10px;
   }
-}
-@media (max-width: 740px) {
   .discovery {
     --discovery-side: 18px;
     --nav-height: 62px;
@@ -915,6 +913,141 @@ body:has(.discovery) {
   }
   .discover-footer {
     gap: 4px 16px;
+  }
+}
+/* Full-size iPad and wider Split View windows: keep titles beside their
+   controls and leave room for both the featured piece and the catalogue. */
+@media screen and (min-width: 741px) and (max-width: 1400px) {
+  .discovery {
+    --discovery-side: clamp(22px, 3.25vw, 44px);
+  }
+  .discover-header > div {
+    min-height: 70px;
+    gap: clamp(12px, 2.2vw, 28px);
+  }
+  .discover-nav a {
+    min-width: 44px;
+  }
+  .discover-search input {
+    font-size: 16px;
+  }
+  .discover-main {
+    padding-top: clamp(16px, 2.4dvh, 28px);
+  }
+  .discover-feature {
+    min-height: clamp(192px, 27dvh, 258px);
+    aspect-ratio: auto;
+    padding-block: 22px;
+  }
+  .discover-collection {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "title filters mode" "results results results";
+    align-items: center;
+    gap: 10px clamp(16px, 2.6vw, 36px);
+    margin-top: clamp(20px, 3dvh, 34px);
+  }
+  .discover-heading {
+    display: contents;
+  }
+  .discover-heading h2 {
+    grid-area: title;
+    font-size: clamp(22px, 2.3vw, 26px);
+  }
+  .discover-filters {
+    grid-area: filters;
+    margin: 0;
+    gap: 8px;
+  }
+  .discover-modes {
+    grid-area: mode;
+  }
+  .discover-modes button {
+    height: 40px;
+  }
+  .discover-filters button {
+    height: 40px;
+  }
+  .discover-filters button::before,
+  .discover-modes button::before {
+    inset: -2px 0;
+  }
+  .discover-results {
+    grid-area: results;
+    min-width: 0;
+  }
+  .discover-open {
+    padding-block: 10px;
+  }
+  .discover-cover {
+    width: clamp(50px, 5vw, 62px);
+    height: auto;
+    aspect-ratio: 1;
+  }
+  .discover-tools a {
+    padding-block: 4px;
+  }
+  .discover-tools small {
+    line-height: 1.4;
+  }
+}
+@media screen and (min-width: 741px) and (max-width: 940px) {
+  .discover-search {
+    flex: 1;
+    max-width: 290px;
+  }
+  .discover-brand {
+    font-size: 23px;
+  }
+  .discover-songs {
+    column-gap: 22px;
+  }
+  .discover-open {
+    gap: 10px;
+  }
+  .discover-filters button {
+    padding-inline: 12px;
+    min-width: 56px;
+  }
+  .discover-modes button {
+    min-width: 60px;
+  }
+  .discover-feature {
+    min-height: clamp(198px, 25dvh, 230px);
+    background-position: 72% 55%;
+  }
+  .discover-info small span::before {
+    margin-inline: 4px;
+  }
+}
+@media screen and (min-width: 741px) and (max-width: 1400px) and (max-height: 720px) {
+  .discover-header > div {
+    min-height: 62px;
+  }
+  .discover-feature {
+    padding-block: 16px;
+    min-height: 176px;
+  }
+  .discover-feature h1 {
+    font-size: 34px;
+  }
+  .discover-actions {
+    margin-top: 16px;
+  }
+  .discover-tools {
+    padding-block: 0;
+    gap: 4px;
+  }
+  .discover-tools small {
+    display: none;
+  }
+  .discover-tools a > span {
+    width: 40px;
+    height: 40px;
+  }
+  .discover-collection {
+    margin-top: 16px;
+    row-gap: 5px;
   }
 }
 @media (max-width: 370px) {

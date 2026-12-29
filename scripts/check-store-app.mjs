@@ -590,7 +590,7 @@ try {
   const guest = await tab();
   if (process.argv.includes("--ipad")) {
     const { checkIPad } = await import("./check-ipad.mjs");
-    await checkIPad(guest, webkitMode ? "webkit" : "chromium");
+    await checkIPad(guest, webkitMode ? "webkit" : "chromium", wave());
   } else {
     await recovery(guest);
     await browse(guest);

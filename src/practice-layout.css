@@ -1,7 +1,7 @@
 /* The paper is the workspace. Panels fold without replacing the player or score. */
 @media screen {
   .app-shell {
-    height: 100dvh;
+    height: var(--app-height, 100dvh);
     position: relative;
   }
   .app-header {
@@ -728,33 +728,6 @@
   .layout-buttons button span {
     display: none;
   }
-  .practice-sidebar {
-    position: absolute;
-    grid-area: 2 / 1 / -1 / -1;
-    inset: 0 auto 0 0;
-    z-index: 6;
-    width: min(310px, calc(100% - 32px));
-    padding: 14px 20px max(24px, env(safe-area-inset-bottom, 0px));
-    box-shadow: 6px 0 24px #1e3e2c18;
-  }
-  .sidebar-scrim {
-    position: absolute;
-    grid-area: 2 / 1 / -1 / -1;
-    inset: 0;
-    z-index: 5;
-    display: block;
-    opacity: 1;
-    background: #29382f45;
-    transition:
-      opacity var(--practice-fold-duration) var(--practice-fold-easing),
-      visibility 0s;
-  }
-  .sidebar-hidden .sidebar-scrim {
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
-    transition-delay: 0s, var(--practice-fold-duration);
-  }
   .practice-sidebar .loop-controls input[type="number"],
   .sidebar-instrument .instrument-control select {
     font-size: 16px;
@@ -957,227 +930,385 @@
   }
 }
 
-/* iPad, including portrait settings and wide split view: reserve room for paper.
-   Keep notation at its rendered size and compact only the surrounding controls. */
-@media screen and (min-width: 700px) and (max-width: 1400px) and (min-height: 500px) {
-  .has-practice .app-header {
-    min-height: calc(44px + env(safe-area-inset-top, 0px));
-    padding: max(2px, env(safe-area-inset-top, 0px))
-      max(10px, env(safe-area-inset-right, 0px)) 2px
-      max(10px, env(safe-area-inset-left, 0px));
-    gap: 8px;
+/* Use a single in-flow sidebar only when there is still room for the paper.
+   The overlay flag also drives focus trapping and inert state in practice-layout.js. */
+@media screen {
+  .practice-layout-bar > .score-zoom {
+    display: none;
   }
-  .has-practice .brand {
+  .app-shell.settings-overlay > main.view-practice {
+    --sidebar-width: 0px;
+  }
+  .settings-overlay .practice-sidebar {
+    position: absolute;
+    grid-area: 2 / 1 / -1 / -1;
+    inset: 0 auto 0 0;
+    z-index: 6;
+    width: min(320px, calc(100% - 32px));
+    padding: 14px 20px max(24px, env(safe-area-inset-bottom, 0px));
+    box-shadow: 6px 0 24px #1e3e2c18;
+  }
+  .settings-overlay .sidebar-scrim {
+    position: absolute;
+    grid-area: 2 / 1 / -1 / -1;
+    inset: 0;
+    z-index: 5;
+    display: block;
+    opacity: 1;
+    background: #29382f45;
+    transition:
+      opacity var(--practice-fold-duration) var(--practice-fold-easing),
+      visibility 0s;
+  }
+  .settings-overlay.sidebar-hidden .sidebar-scrim {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition-delay: 0s, var(--practice-fold-duration);
+  }
+}
+/* iPad: the notation, instrument and playback controls stay in single rows.
+   Zoom is available while reading, without making the user open settings. */
+@media screen and (min-width: 700px) and (max-width: 1400px) and (min-height: 500px) {
+  .app-shell .app-header {
+    min-height: calc(54px + env(safe-area-inset-top, 0px));
+    padding: calc(3px + env(safe-area-inset-top, 0px))
+      max(16px, env(safe-area-inset-right, 0px)) 3px
+      max(16px, env(safe-area-inset-left, 0px));
+    gap: clamp(10px, 1.6vw, 24px);
+  }
+  .app-shell .brand {
     gap: 7px;
   }
-  .has-practice .brand-symbol {
-    width: 28px;
+  .app-shell .brand-symbol {
+    width: 30px;
     height: 30px;
-    border-radius: 7px;
   }
-  .has-practice .brand-symbol svg {
+  .app-shell .brand > span:last-child {
+    font-size: 21px;
+    letter-spacing: 2px;
+  }
+  .app-shell .instrument-sections {
+    padding: 1px;
+    gap: 2px;
+    border-radius: 12px;
+  }
+  .app-shell .instrument-sections button {
+    min-height: 44px;
+    padding: 4px 10px;
+    font-size: 14px;
+    gap: 5px;
+  }
+  .app-shell .instrument-sections svg {
+    width: 17px;
+    height: 17px;
+  }
+  .app-shell .main-nav {
+    min-height: 44px;
+    gap: clamp(4px, 1vw, 14px);
+  }
+  .app-shell .nav-tab {
+    font-size: 14px;
+    gap: 6px;
+    padding-inline: 6px;
+    min-height: 44px;
+    white-space: nowrap;
+    color: var(--text-2);
+  }
+  .app-shell .nav-tab.active {
+    color: var(--accent);
+  }
+  .app-shell .header-actions {
+    gap: 4px;
+  }
+  .app-shell .header-actions .button {
+    min-height: 44px;
+    padding: 6px 10px;
+    font-size: 14px;
+  }
+  .app-shell .header-actions .icon-button,
+  .app-shell .header-actions [data-upload] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .app-shell .header-actions .icon-button {
+    color: var(--text-2);
+  }
+  .app-shell .header-actions svg {
     width: 19px;
     height: 19px;
   }
-  .has-practice .brand > span:last-child {
-    font-size: 18px;
-    letter-spacing: 2px;
-  }
-  .has-practice .brand small {
-    font-size: 9px;
-    letter-spacing: 2px;
-    margin-top: 2px;
-  }
-  .has-practice .instrument-sections {
-    padding: 2px;
-    gap: 2px;
-  }
-  .has-practice .instrument-sections button {
-    min-height: 30px;
-    padding: 3px 6px;
-    font-size: 11px;
-    gap: 4px;
-  }
-  .has-practice .instrument-sections svg {
-    width: 15px;
-    height: 15px;
-  }
-  .has-practice .main-nav {
-    min-height: 36px;
-    gap: 4px;
-  }
-  .has-practice .nav-tab {
-    font-size: 11px;
-    gap: 4px;
-    padding-inline: 4px;
-  }
-  .has-practice .nav-tab svg {
-    width: 15px;
-    height: 15px;
-  }
-  .has-practice .header-actions {
-    gap: 4px;
-  }
-  .has-practice .header-actions .button {
-    min-height: 34px;
-    padding: 6px 8px;
-    font-size: 11px;
-  }
-  .has-practice .header-actions .icon-button {
-    width: 34px;
-    height: 34px;
-    min-height: 34px;
-  }
   .app-shell.has-practice > main.view-practice {
-    --sidebar-width: 184px;
-    grid-template-rows: minmax(36px, auto) minmax(0, 1fr) auto auto;
+    grid-template-rows: minmax(54px, auto) minmax(0, 1fr) auto auto;
+  }
+  .app-shell.has-practice:not(.settings-overlay) > main.view-practice {
+    --sidebar-width: clamp(216px, 20vw, 252px);
   }
   .has-practice .practice-layout-bar {
-    padding-inline: 10px;
-    gap: 6px;
+    padding-inline: max(14px, env(safe-area-inset-left, 0px))
+      max(14px, env(safe-area-inset-right, 0px));
+    gap: 12px;
+  }
+  .has-practice .notation-switch {
+    padding: 2px;
+    border-radius: 12px;
+  }
+  .has-practice .notation-switch button {
+    min-height: 44px;
+    font-size: 14px;
+    border-radius: 9px;
   }
   .has-practice .layout-buttons {
-    gap: 2px;
-  }
-  .has-practice .layout-buttons button {
-    min-height: 32px;
-    padding-inline: 7px;
     gap: 4px;
   }
-  .has-practice .layout-buttons svg {
-    width: 15px;
-    height: 15px;
+  .has-practice .layout-buttons button {
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 13px;
+    gap: 6px;
+    padding-inline: 10px;
   }
-  .has-practice .practice-sidebar {
-    padding: 6px 10px;
-    font-size: 12px;
+  .has-practice .layout-buttons svg {
+    width: 19px;
+    height: 19px;
+  }
+  .has-practice .practice-layout-bar > .score-zoom {
+    display: inline-flex;
+  }
+  .has-practice
+    .practice-layout-bar
+    > .score-zoom:has(button:disabled + output + button:disabled),
+  .has-practice:not(.settings-overlay) .sidebar-zoom-row {
+    display: none;
+  }
+  .has-practice .score-zoom button {
+    width: 44px;
+    height: 44px;
+    font-size: 18px;
+  }
+  .has-practice .score-zoom button:first-child {
+    font-size: 14px;
+  }
+  .has-practice .score-zoom output {
+    font-size: 13px;
+    line-height: 30px;
+    min-width: 50px;
+    color: var(--text-2);
+  }
+  .has-practice:not(.settings-overlay) .practice-sidebar {
+    padding: 8px 14px 18px;
   }
   .has-practice .sidebar-heading {
-    margin-bottom: 2px;
+    margin-bottom: 0;
   }
   .has-practice .sidebar-heading h2 {
-    font-size: 12px;
-  }
-  .has-practice .sidebar-heading .icon-button {
-    width: 32px;
-    height: 32px;
+    font-size: 16px;
+    font-weight: 600;
   }
   .has-practice .sidebar-piece {
-    padding: 4px 0 8px;
-    gap: 6px;
+    padding: 6px 0 12px;
+    gap: 8px;
   }
   .has-practice .sidebar-piece > svg:first-child {
-    width: 18px;
-    height: 26px;
+    width: 22px;
+    height: 28px;
   }
   .has-practice .sidebar-piece strong {
-    font-size: 12px;
+    font-size: 14px;
   }
   .has-practice .sidebar-piece small {
+    font-size: 12px;
+    color: var(--text-2);
     margin-top: 2px;
   }
   .has-practice .sidebar-section {
-    padding: 8px 0;
+    padding: 10px 0;
   }
   .has-practice .sidebar-section h3 {
+    font-size: 14px;
     margin-bottom: 6px;
   }
-  .has-practice .tempo-control {
+  .has-practice .tempo-control,
+  .has-practice .hand-buttons {
     margin-bottom: 4px;
-    gap: 4px;
+    gap: 6px;
   }
   .has-practice .tempo-value {
     white-space: nowrap;
   }
   .has-practice .original-speed {
-    flex-shrink: 0;
-    padding-inline: 7px;
+    padding-inline: 6px;
     white-space: nowrap;
   }
   .has-practice #tempo-number {
-    width: 70px;
-    height: 40px;
+    width: 74px;
+    height: 44px;
     padding: 4px 8px;
-    font-size: 22px;
-  }
-  .has-practice .hand-buttons {
-    margin-bottom: 4px;
-    gap: 6px;
+    font-size: 24px;
   }
   .has-practice .hand-button {
-    min-height: 36px;
-    padding: 6px;
-    font-size: 12px;
+    font-size: 14px;
+    padding: 6px 9px;
   }
   .has-practice .compact-toggle {
-    min-height: 30px;
-    font-size: 11px;
-    gap: 7px;
+    min-height: 44px;
+    font-size: 13px;
+    gap: 9px;
   }
   .has-practice .loop-controls {
-    gap: 5px;
+    gap: 6px;
   }
   .has-practice .loop-controls input[type="number"] {
-    width: 46px;
-    height: 36px;
+    width: 55px;
+    height: 44px;
     padding: 4px 6px;
+    font-size: 16px;
   }
   .has-practice .transpose-control {
     margin-top: 4px;
     gap: 4px;
-    font-size: 11px;
+    font-size: 13px;
   }
   .has-practice .sidebar-instrument .instrument-control {
-    gap: 4px;
+    gap: 5px;
   }
   .has-practice .sidebar-instrument .instrument-control select {
     min-width: 0;
-    height: 36px;
+    height: 44px;
+    font-size: 16px;
   }
-  .has-practice .sidebar-instrument .instrument-preview {
-    width: 32px;
-    height: 36px;
-  }
-  .has-practice .volume-control {
-    margin-top: 6px;
+  .has-practice
+    .practice-sidebar
+    :is(
+      .icon-button,
+      .original-speed,
+      .instrument-preview,
+      .transpose-control button
+    ) {
+    min-width: 44px;
+    min-height: 44px;
   }
   .has-practice .sidebar-footer {
-    padding-top: 8px;
-    gap: 4px;
+    padding-top: 10px;
+    gap: 6px;
   }
   .has-practice .sidebar-footer .button {
-    min-height: 36px;
+    min-height: 44px;
     padding: 6px 8px;
-    font-size: 11px;
-  }
-  .has-practice .sidebar-footer .icon-button {
-    width: 36px;
-    height: 36px;
-  }
-  .has-practice .notation-area {
-    padding-inline: 8px;
-    padding-bottom: 16px;
+    font-size: 13px;
   }
   .has-practice .playback-dock {
-    gap: 8px;
-    padding: 6px max(14px, env(safe-area-inset-right, 0px)) 6px
-      max(14px, env(safe-area-inset-left, 0px));
+    gap: 12px;
+    padding: 7px max(16px, env(safe-area-inset-right, 0px)) 7px
+      max(16px, env(safe-area-inset-left, 0px));
+    flex-wrap: nowrap;
   }
-  .has-practice .playback-dock .play-button {
+  .has-practice.keyboard-hidden .playback-dock {
+    padding-bottom: max(7px, env(safe-area-inset-bottom, 0px));
+  }
+  .has-practice .playback-dock .icon-button {
     width: 44px;
     height: 44px;
+    color: var(--text-2);
+  }
+  .has-practice .playback-dock .progress-row {
+    font-size: 13px;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .has-practice .playback-dock #seek {
+    height: 44px;
+  }
+  .has-practice .dock-tempo > span,
+  .has-practice .dock-shortcuts button {
+    color: var(--text-2);
+    font-size: 13px;
+  }
+  .has-practice .dock-tempo b {
+    font-size: 16px;
+    font-weight: 600;
   }
   .has-practice .keyboard-caption {
-    height: 24px;
-    padding-inline: 14px;
-    font-size: 10px;
+    padding-inline: 16px;
+    font-size: 12px;
+    height: 32px;
+  }
+  .has-practice .keyboard-caption button {
+    font-size: 13px;
+    min-height: 32px;
   }
   .has-practice .piano-keys,
   .has-practice .piano-key.white {
-    height: 64px;
+    height: clamp(76px, 11dvh, 116px);
   }
   .has-practice .piano-key.black {
-    height: 42px;
+    height: 63%;
+  }
+  .has-practice .practice-current {
+    font-size: clamp(24px, 2.3vw, 30px);
+  }
+  .has-practice .practice-score-heading {
+    margin-bottom: 12px;
+    padding: 18px 0 12px;
+    font-size: 14px;
+  }
+}
+@media screen and (min-width: 700px) and (max-width: 1079px) and (min-height: 500px) {
+  .app-shell .app-header {
+    gap: 10px;
+    padding-inline: 12px;
+  }
+  .app-shell .main-nav {
+    gap: 4px;
+  }
+  .app-shell .nav-tab {
+    padding-inline: 5px;
+  }
+  .app-shell .instrument-sections button {
+    padding-inline: 7px;
+  }
+  .app-shell .nav-tab > small,
+  .app-shell .nav-tab svg,
+  .app-shell .header-actions [data-upload] span {
+    display: none;
+  }
+  .has-practice .practice-layout-bar {
+    gap: 8px;
+  }
+  .has-practice .layout-buttons button {
+    padding-inline: 7px;
+  }
+}
+@media screen and (min-width: 700px) and (max-width: 830px) and (min-height: 500px) {
+  .app-shell .app-header {
+    gap: 8px;
+  }
+  .app-shell .instrument-sections svg {
+    display: none;
+  }
+  .app-shell .instrument-sections button {
+    min-width: 52px;
+  }
+  .has-practice .layout-buttons button {
+    padding-inline: 0;
+  }
+  .has-practice .playback-dock .transport-group {
+    gap: 2px;
+  }
+}
+@media screen and (min-width: 1001px) and (max-width: 1400px) and (min-height: 500px) {
+  .has-practice .playback-dock .playback-status {
+    display: block;
+    min-width: 0;
+  }
+  .has-practice .playback-status strong {
+    display: none;
+  }
+  .has-practice .playback-status span {
+    font-size: 13px;
+    color: var(--text-2);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
 }
 

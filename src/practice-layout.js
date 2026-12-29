@@ -48,6 +48,8 @@ export function mountPracticeLayout(
   const score = shell.querySelector(".score-stage");
   const dock = shell.querySelector(".playback-dock");
   let drawerWasOpen = false,
+    overlay = false,
+    requestedDrawer = false,
     returnFocus;
 
   function apply() {
@@ -56,14 +58,19 @@ export function mountPracticeLayout(
       viewport.innerHeight,
     );
     layout = practiceLayout(presentation, preferences);
+    // An open floating panel is transient, unlike a pinned landscape sidebar.
+    // Don't cover the paper on rotation, app reopen or Split View entry.
+    overlay = viewport.innerWidth < 960 || presentation.startsWith("phone");
+    if (!overlay) requestedDrawer = false;
+    const drawerOpen = overlay && requestedDrawer;
     const visible = {
       topbar: layout.topbar,
-      sidebar: layout.sidebar && !layout.focus,
+      sidebar: overlay ? drawerOpen : layout.sidebar && !layout.focus,
       keyboard: layout.keyboard && !layout.focus,
     };
-    const drawerOpen = presentation.startsWith("phone") && visible.sidebar;
     const active = doc.activeElement;
     shell.dataset.presentation = presentation;
+    shell.classList.toggle("settings-overlay", overlay);
     shell.classList.toggle("is-focus", layout.focus);
     for (const [panel, shown] of Object.entries(visible)) {
       shell.classList.toggle(`${panel}-hidden`, !shown);
@@ -94,9 +101,14 @@ export function mountPracticeLayout(
     if (drawerOpen && !drawerWasOpen) {
       returnFocus = active;
       sidebar.querySelector("[data-layout-close]").focus();
-    } else if (!drawerOpen && drawerWasOpen) {
+    } else if (!drawerOpen && drawerWasOpen && !visible.sidebar) {
       const trigger = bar?.querySelector('[data-layout="sidebar"]');
-      if (returnFocus?.isConnected && returnFocus.getClientRects().length)
+      if (
+        returnFocus?.isConnected &&
+        returnFocus !== doc.body &&
+        !returnFocus.closest("[inert]") &&
+        returnFocus.getClientRects().length
+      )
         returnFocus.focus();
       else trigger?.focus();
     }
@@ -114,13 +126,21 @@ export function mountPracticeLayout(
     }
     apply();
   }
+  function setSidebar(open) {
+    if (overlay) {
+      requestedDrawer = open;
+      apply();
+    } else change(open ? { sidebar: true, focus: false } : { sidebar: false });
+  }
   const onClick = (event) => {
     const button = event.target.closest("[data-layout], [data-layout-close]");
     if (!button || !shell.contains(button)) return;
-    if (button.hasAttribute("data-layout-close")) change({ sidebar: false });
+    if (button.hasAttribute("data-layout-close")) setSidebar(false);
     else {
       const panel = button.dataset.layout;
-      if (panel === "focus") change({ focus: !layout.focus });
+      if (panel === "sidebar")
+        setSidebar(button.getAttribute("aria-expanded") !== "true");
+      else if (panel === "focus") change({ focus: !layout.focus });
       else if (panel === "topbar") change({ topbar: !layout.topbar });
       else change({ [panel]: layout.focus || !layout[panel], focus: false });
     }
@@ -132,7 +152,7 @@ export function mountPracticeLayout(
   const onKey = (event) => {
     if (doc.querySelector(".modal")) return;
     if (event.key === "Escape") {
-      if (drawerWasOpen) change({ sidebar: false });
+      if (drawerWasOpen) setSidebar(false);
       else if (layout.focus) change({ focus: false });
     }
     if (event.key !== "Tab" || !drawerWasOpen) return;

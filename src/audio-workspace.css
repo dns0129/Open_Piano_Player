@@ -561,3 +561,112 @@
     font-size: 13px;
   }
 }
+/* An iPad on a music stand has more room across than below the fold.
+   Keep the excerpt beside its options and the draft beside its corrections. */
+@media screen and (min-width: 700px) and (max-width: 1400px) {
+  .transcribe {
+    padding-block: clamp(18px, 3dvh, 36px) 36px;
+  }
+  .transcribe-body {
+    padding: clamp(20px, 2.5vw, 30px);
+  }
+  .transcribe-switch button {
+    min-height: 44px;
+  }
+  .transcribe-heading h1 {
+    font-size: 30px;
+  }
+  .transcribe-file strong {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .transcribe .transcribe-file > :is(button, svg) {
+    flex-shrink: 0;
+  }
+  .transcribe .transcribe-hint {
+    font-size: 14px;
+  }
+  .transcribe-sheet {
+    max-height: clamp(220px, calc(var(--app-height, 100dvh) - 500px), 680px);
+  }
+}
+@media screen and (min-width: 960px) and (max-width: 1400px) {
+  .transcribe {
+    max-width: 1200px;
+    padding-inline: clamp(30px, 4vw, 52px);
+  }
+  .transcribe #transcribe-options:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    align-items: start;
+    gap: clamp(22px, 3vw, 40px);
+  }
+  .transcribe-source {
+    align-self: stretch;
+  }
+  .transcribe-drop {
+    height: 100%;
+    min-height: clamp(240px, 35dvh, 360px);
+  }
+  .transcribe-settings {
+    margin-top: 0;
+  }
+  .transcribe-advanced > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .transcribe-speed {
+    max-width: none;
+  }
+  .transcribe-wave {
+    height: clamp(100px, 16dvh, 176px);
+  }
+  .transcribe-result {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(264px, 26vw, 330px);
+    grid-template-areas: "title title" "tools review" "sheet review";
+    column-gap: 24px;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    align-items: start;
+  }
+  .transcribe-caption {
+    grid-area: title;
+  }
+  .transcribe-tools {
+    grid-area: tools;
+  }
+  .transcribe-sheet {
+    grid-area: sheet;
+    max-height: clamp(220px, calc(var(--app-height, 100dvh) - 370px), 660px);
+  }
+  .transcribe-review {
+    grid-area: review;
+    padding-left: 22px;
+    margin-top: 18px;
+    border-left: 1px solid var(--border);
+  }
+  .transcribe-review .proof-helper {
+    align-items: stretch;
+    flex-direction: column;
+    margin: 0;
+    gap: 14px;
+  }
+  .transcribe-review .transcribe-actions .button {
+    flex: 1 1 100%;
+  }
+  .transcribe-review .proof-steps {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .transcribe-review .proof-steps [data-proof-action="remove"] {
+    grid-column: 1/-1;
+  }
+  .transcribe-review .proof-row {
+    flex-wrap: wrap;
+  }
+  .transcribe-review .proof-row span {
+    flex-basis: 100%;
+  }
+  .transcribe-review .proof-helper .transcribe-hint {
+    font-size: 14px;
+  }
+}
