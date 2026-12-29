@@ -198,9 +198,54 @@ final class FirstJourney: ObservableObject {
         }
     }
 
+    /// Library taps can arrive in quick succession. Only the live selection
+    /// owns the player, and opening a preview reuses its decoded score.
+    func prepareLibraryPiece(_ piece: NativePiece, preview: Bool) async -> Bool {
+        guard !Task.isCancelled, step == .library else { return false }
+        let activeProfile = profileURL
+        player.pause()
+        loadError = nil
+        do {
+            let score: NativeScore
+            if let existing = player.score, existing.id == piece.id {
+                score = existing
+            } else {
+                let decode = Task.detached(priority: .userInitiated) { try piece.load() }
+                score = try await decode.value
+            }
+            guard !Task.isCancelled, step == .library, activeProfile == profileURL else { return false }
+            player.load(score)
+            player.speed = preview ? 1 : profile.rates[piece.id] ?? 1
+            chosen = piece
+            if !preview {
+                player.seek(to: profile.positions[piece.id] ?? 0)
+                profile.recent = piece.id
+                persist()
+            }
+            return true
+        } catch {
+            if !Task.isCancelled, step == .library, activeProfile == profileURL {
+                loadError = "乐谱未能打开，请重新点选或换一首。"
+            }
+            return false
+        }
+    }
+
     func select(_ path: MusicPath) {
         profile.interest = path
         choose(NativeLibrary.items.first { $0.id == path.firstID })
+    }
+
+    var libraryFeature: NativePiece? {
+        if let recent = profile.recent, let piece = NativeLibrary.items.first(where: { $0.id == recent }) {
+            return piece
+        }
+        // The onboarding exercise is intentionally only two bars long.
+        // Keep it in the list, but open a complete beginner piece on first use.
+        if profile.interest == .beginning, chosen?.id == MusicPath.beginning.firstID {
+            return NativeLibrary.items.first { $0.id != MusicPath.beginning.firstID && profile.interest.recommends($0) } ?? chosen
+        }
+        return chosen
     }
 
     func preparePractice(from results: [NativePiece]) {

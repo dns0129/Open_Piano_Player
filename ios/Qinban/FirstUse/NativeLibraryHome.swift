@@ -1,9 +1,18 @@
 import SwiftUI
+import Combine
 
 struct NativeLibraryHome: View {
+    private struct Selection: Equatable {
+        let piece: NativePiece
+        let preview: Bool
+    }
+
     @EnvironmentObject private var journey: FirstJourney
     @State private var favorites = false
     @State private var playing: NativePiece?
+    @State private var selection: Selection?
+    @State private var preview: NativePiece?
+    @State private var listening = false
     @State private var about = false
     @FocusState private var editing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -17,32 +26,37 @@ struct NativeLibraryHome: View {
 
     var body: some View {
         GeometryReader { box in
+            let matches = results
+            let narrow = box.size.width < 380
             VStack(spacing: 12) {
                 header
                 searchBar
                 if let error = journey.loadError { Text(error).foregroundStyle(.red) }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        if !favorites && journey.query.isEmpty, let selected = journey.chosen {
+                        if !favorites && journey.query.isEmpty, let selected = journey.libraryFeature {
                             feature(selected, width: box.size.width)
                         }
-                        HStack {
+                        HStack(spacing: narrow ? 6 : 10) {
                             Text(journey.query.isEmpty ? (favorites ? "本机收藏" : "精选乐谱") : "搜索结果")
-                                .font(.song(23))
-                            Text("\(results.count)").font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
-                            Spacer()
+                                .font(.song(23)).lineLimit(1).minimumScaleFactor(0.76)
+                            Text("\(matches.count)").font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                            styleMenu
                             Button {
                                 favorites.toggle()
                             } label: {
                                 Label(favorites ? "全部" : "收藏", systemImage: favorites ? "music.note.list" : "heart")
                                     .frame(minHeight: 44)
-                            }.font(.subheadline.weight(.medium))
+                            }.font(.subheadline.weight(.medium)).lineLimit(1)
+                                .accessibilityIdentifier("library.favorites")
                         }
-                        if results.isEmpty {
+                        if matches.isEmpty {
                             empty
                         } else {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 325), spacing: 34)], spacing: 0) {
-                                ForEach(results) { piece in row(piece) }
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: max(1, min(326, box.size.width - 48))),
+                                                         spacing: 28)], spacing: 0) {
+                                ForEach(matches) { piece in row(piece, narrow: narrow) }
                             }
                         }
                     }
@@ -50,13 +64,36 @@ struct NativeLibraryHome: View {
                     .padding(.bottom, 36)
                 }
                 .scrollDismissesKeyboard(.interactively)
+                if let preview {
+                    LibraryAudition(piece: preview, player: journey.player,
+                                    open: { open(preview) }, close: closePreview)
+                        .transition(reduced ? .identity : .move(edge: .bottom).combined(with: .opacity))
+                }
             }
-            .padding(.horizontal, box.size.width > 740 ? 38 : 21)
+            .padding(.horizontal, box.size.width > 740 ? 38 : (narrow ? 14 : 21))
+            .animation(reduced ? nil : .easeOut(duration: 0.18), value: preview != nil)
             .frame(maxWidth: 1200)
             .frame(maxWidth: .infinity)
         }
         .foregroundStyle(LakeColor.ink)
         .background(LakeColor.paper.ignoresSafeArea())
+        .onReceive(journey.player.$isPlaying.removeDuplicates()) {
+            if listening != $0 { listening = $0 }
+        }
+        .task(id: selection) {
+            guard let request = selection else { return }
+            let ready = await journey.prepareLibraryPiece(request.piece, preview: request.preview)
+            guard !Task.isCancelled, selection == request else { return }
+            selection = nil
+            preview = nil
+            guard ready else { return }
+            if request.preview {
+                preview = request.piece
+                journey.player.play()
+            } else {
+                playing = request.piece
+            }
+        }
         .fullScreenCover(item: $playing) { piece in
             NativePractice(piece: piece, player: journey.player, style: journey.profile.notation ?? .numbered)
         }
@@ -65,11 +102,35 @@ struct NativeLibraryHome: View {
         }
     }
 
+    private var styleMenu: some View {
+        let selected = journey.profile.notation ?? .numbered
+        return Menu {
+            ForEach(PracticeStyle.allCases, id: \.self) { style in
+                Button {
+                    journey.profile.notation = style
+                    journey.persist()
+                } label: {
+                    if style == selected { Label(style.label, systemImage: "checkmark") }
+                    else { Text(style.label) }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(selected.label).font(.subheadline.weight(.medium)).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+            }
+            .padding(.horizontal, 5).frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("打开乐谱的方式").accessibilityValue(selected.label)
+        .accessibilityIdentifier("library.notation")
+    }
+
     private var header: some View {
         HStack(spacing: 10) {
             Label("琴伴", systemImage: "pianokeys").font(.song(28))
             Spacer()
-            Button { journey.tutorial() } label: {
+            Button { closePreview(); journey.tutorial() } label: {
                 Image(systemName: "questionmark.circle").frame(width: 44, height: 44)
             }
             .accessibilityLabel("重看教程")
@@ -77,8 +138,8 @@ struct NativeLibraryHome: View {
             Menu {
                 if let email = journey.account.session?.user.email { Text(email) }
                 else { Text("离线体验 · 仅此设备") }
-                Button("曲谱与音色来源") { about = true }
-                Button(journey.account.session == nil ? "返回登录" : "退出登录") { journey.exit() }
+                Button("曲谱与音色来源") { closePreview(); about = true }
+                Button(journey.account.session == nil ? "返回登录" : "退出登录") { closePreview(); journey.exit() }
                     .accessibilityIdentifier("library.logout")
             } label: {
                 Image(systemName: "person.crop.circle").frame(width: 44, height: 44)
@@ -138,21 +199,46 @@ struct NativeLibraryHome: View {
         }.frame(maxWidth: .infinity).padding(.vertical, 32)
     }
 
-    private func row(_ piece: NativePiece) -> some View {
+    private func row(_ piece: NativePiece, narrow: Bool) -> some View {
         let saved = journey.profile.saved.contains(piece.id)
+        let active = preview == piece && listening
         return VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 Button { open(piece) } label: {
-                    HStack(spacing: 12) {
-                        PieceCover(piece: piece, side: 52)
+                    HStack(spacing: narrow ? 8 : 12) {
+                        PieceCover(piece: piece, side: narrow ? 44 : 52)
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(piece.title).font(.headline).fixedSize(horizontal: false, vertical: true)
+                            Text(piece.title).font(.headline).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                                .foregroundStyle(active ? LakeColor.pine : LakeColor.ink)
                             Text(piece.shortComposer + " · " + piece.level + " · " + piece.meter)
-                                .font(.footnote).foregroundStyle(LakeColor.ink.opacity(0.68))
+                                .font(.footnote).foregroundStyle(LakeColor.ink.opacity(0.72))
+                                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 0)
-                    }.contentShape(Rectangle())
+                    }.padding(.trailing, 4).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityIdentifier("piece." + piece.id)
+                Button {
+                    editing = false
+                    if preview == piece, selection == nil { journey.player.toggle() }
+                    else { selection = Selection(piece: piece, preview: true) }
+                } label: {
+                    Group {
+                        if selection?.piece == piece {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: active ? "pause.fill" : "play.fill")
+                                .font(.system(size: 13, weight: .medium))
+                                .offset(x: active ? 0 : 1)
+                        }
+                    }
+                    .foregroundStyle(active ? LakeColor.paper : LakeColor.pine)
+                    .frame(width: 34, height: 34)
+                    .background(active ? LakeColor.pine : LakeColor.pine.opacity(0.08), in: Circle())
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel((active ? "暂停试听" : "试听") + piece.title)
+                .accessibilityIdentifier("library.listen." + piece.id)
                 Button {
                     if saved { journey.profile.saved.remove(piece.id) }
                     else { journey.profile.saved.insert(piece.id) }
@@ -172,13 +258,59 @@ struct NativeLibraryHome: View {
 
     private func open(_ piece: NativePiece) {
         editing = false
-        journey.choose(piece)
-        guard journey.chosen == piece else { return }
-        journey.player.seek(to: journey.profile.positions[piece.id] ?? 0)
-        journey.player.speed = journey.profile.rates[piece.id] ?? 1
-        journey.profile.recent = piece.id
-        journey.persist()
-        playing = piece
+        selection = Selection(piece: piece, preview: false)
+    }
+
+    private func closePreview() {
+        selection = nil
+        if preview != nil { journey.player.pause() }
+        preview = nil
+    }
+}
+
+// Only the small transport follows playback ticks. Scrolling and searching
+// the catalogue should not recalculate every row on each audio update.
+private struct LibraryAudition: View {
+    let piece: NativePiece
+    @ObservedObject var player: NativePlayer
+    let open, close: () -> Void
+
+    var body: some View {
+        VStack(spacing: 5) {
+            if let issue = player.error {
+                Text(issue).font(.footnote).foregroundStyle(.red)
+            }
+            HStack(spacing: 6) {
+                Button(action: open) {
+                    HStack(spacing: 10) {
+                        PieceCover(piece: piece, side: 40)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(piece.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text("查看乐谱").font(.caption).foregroundStyle(LakeColor.pine)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("library.preview.open")
+                Button { player.toggle() } label: {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .frame(width: 44, height: 44).foregroundStyle(LakeColor.paper)
+                        .background(LakeColor.pine, in: Circle())
+                }
+                .accessibilityLabel(player.isPlaying ? "暂停试听" : "继续试听")
+                .accessibilityIdentifier("library.preview.play")
+                Button(action: close) {
+                    Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("结束试听").accessibilityIdentifier("library.preview.close")
+            }
+            ProgressView(value: min(1, max(0, player.beat / (player.score?.durationBeats ?? 1))))
+                .tint(LakeColor.pine).accessibilityLabel("试听进度")
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 10).padding(.bottom, 6)
+        .overlay(alignment: .top) { Divider() }
     }
 }
 
