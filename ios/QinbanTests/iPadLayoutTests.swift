@@ -113,6 +113,16 @@ final class iPadLayoutTests: XCTestCase {
             """)
         XCTAssertEqual(opened as? Bool, true)
         try await inspect(view, name: "\(size)-staff", required: ".notation-root[data-mode=staff] .notation-system svg, .play-button")
+        if size == "834x1194" {
+            try await verifyRotation(view, scene: scene, frame: frame, mode: "staff")
+            _ = try await view.evaluateJavaScript("""
+                (() => {
+                  const seek = document.getElementById('seek');
+                  seek.value = '0';
+                  seek.dispatchEvent(new Event('input', { bubbles: true }));
+                })()
+                """)
+        }
         let switched = try await view.evaluateJavaScript("""
             (() => {
               const button = document.querySelector('.notation-switch [data-mode=numbered]');
@@ -129,29 +139,7 @@ final class iPadLayoutTests: XCTestCase {
         try await inspect(view, name: "\(size)-numbered", required: ".notation-root[data-mode=numbered] .notation-system svg, .play-button")
 
         if size == "834x1194" {
-            let progress = try await view.evaluateJavaScript("""
-                (() => {
-                  const seek = document.getElementById('seek');
-                  seek.value = String(Number(seek.max)*0.47);
-                  seek.dispatchEvent(new Event('input', { bubbles:true }));
-                  return seek.value;
-                })()
-                """)
-            let original = try XCTUnwrap(progress as? String)
-            XCTAssertGreaterThan(Double(original) ?? 0, 0)
-            try await Task.sleep(nanoseconds: 850_000_000)
-            let bar = try await view.evaluateJavaScript("document.querySelector('.notation-measure.is-current').dataset.measure")
-            let active = try XCTUnwrap(bar as? String)
-            for landscape in [true, false] {
-                try await rotate(scene, landscape: landscape)
-                view.frame = landscape ? CGRect(x: 0, y: 0, width: frame.height, height: frame.width) : frame
-                let label = landscape ? "1194x834" : size
-                try await inspect(view, name: "\(label)-resume", required: ".notation-measure.is-current .notation-measure-shade, #play, #seek")
-                let position = try await view.evaluateJavaScript("document.getElementById('seek').value")
-                let selected = try await view.evaluateJavaScript("document.querySelector('.notation-measure.is-current').dataset.measure")
-                XCTAssertEqual(position as? String, original)
-                XCTAssertEqual(selected as? String, active)
-            }
+            try await verifyRotation(view, scene: scene, frame: frame, mode: "numbered")
         }
 
         let library = try XCTUnwrap(URL(string: "?view=library", relativeTo: origin))
@@ -163,7 +151,39 @@ final class iPadLayoutTests: XCTestCase {
     }
 
     @MainActor
-    private func inspect(_ view: WKWebView, name: String, required: String) async throws {
+    private func verifyRotation(_ view: WKWebView, scene: UIWindowScene, frame: CGRect, mode: String) async throws {
+        let progress = try await view.evaluateJavaScript("""
+            (() => {
+              const seek = document.getElementById('seek');
+              seek.value = String(Number(seek.max)*0.47);
+              seek.dispatchEvent(new Event('input', { bubbles:true }));
+              return seek.value;
+            })()
+            """)
+        let original = try XCTUnwrap(progress as? String)
+        XCTAssertGreaterThan(Double(original) ?? 0, 0)
+        try await Task.sleep(nanoseconds: 850_000_000)
+        let bar = try await view.evaluateJavaScript("document.querySelector('.notation-measure.is-current').dataset.measure")
+        let active = try XCTUnwrap(bar as? String)
+        let index = try XCTUnwrap(Int(active))
+        XCTAssertGreaterThanOrEqual(index, 16, "\(mode) seek must move beyond the first page")
+        let firstMeasure = index / 16 * 16 + 1
+        let required = ".notation-root[data-mode=\(mode)] .notation-measure.is-current .notation-measure-shade, #play, #seek"
+        try await inspect(view, name: "834x1194-\(mode)-seek", required: required, firstMeasure: firstMeasure)
+        for landscape in [true, false] {
+            try await rotate(scene, landscape: landscape)
+            view.frame = landscape ? CGRect(x: 0, y: 0, width: frame.height, height: frame.width) : frame
+            let label = landscape ? "1194x834" : "834x1194"
+            try await inspect(view, name: "\(label)-\(mode)-resume", required: required, firstMeasure: firstMeasure)
+            let position = try await view.evaluateJavaScript("document.getElementById('seek').value")
+            let selected = try await view.evaluateJavaScript("document.querySelector('.notation-measure.is-current').dataset.measure")
+            XCTAssertEqual(position as? String, original)
+            XCTAssertEqual(selected as? String, active)
+        }
+    }
+
+    @MainActor
+    private func inspect(_ view: WKWebView, name: String, required: String, firstMeasure: Int = 1) async throws {
         let script = """
             (() => {
               const root = document.documentElement;
@@ -178,20 +198,55 @@ final class iPadLayoutTests: XCTestCase {
                 covers.every(img => img.complete && img.naturalWidth>0) && ['lake-piano.webp','score-covers.webp'].every(file =>
                 performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/'+file) && entry.responseEnd > 0)
               ));
-              const paper = document.getElementById('notation')?.getBoundingClientRect();
-              const visibleRows = paper ? [...document.querySelectorAll('#notation .notation-system')].filter(row => {
+              const score = items[0].includes('notation-root');
+              const paperNode = document.getElementById('notation');
+              const paper = paperNode?.getBoundingClientRect();
+              const viewport = visualViewport;
+              const tolerance = 1;
+              const clip = paper && {
+                left: Math.max(paper.left + paperNode.clientLeft, viewport.offsetLeft),
+                top: Math.max(paper.top + paperNode.clientTop, viewport.offsetTop),
+                right: Math.min(paper.left + paperNode.clientLeft + paperNode.clientWidth, viewport.offsetLeft + viewport.width),
+                bottom: Math.min(paper.top + paperNode.clientTop + paperNode.clientHeight, viewport.offsetTop + viewport.height)
+              };
+              const fits = box => box && box.width > 0 && box.height > 0
+                && box.left >= clip.left - tolerance && box.right <= clip.right + tolerance
+                && box.top >= clip.top - tolerance && box.bottom <= clip.bottom + tolerance;
+              const noHorizontalScroll = node => !node || (Math.abs(node.scrollLeft) <= tolerance
+                && node.scrollWidth <= node.clientWidth + tolerance);
+              const rows = [];
+              const systems = clip ? document.querySelectorAll('#notation .notation-system') : [];
+              for (const row of systems) {
                 const box = row.getBoundingClientRect();
-                return box.bottom > paper.top + 1 && box.top < paper.bottom - 1;
-              }) : [];
+                if (box.bottom <= clip.top + tolerance || box.top >= clip.bottom - tolerance) continue;
+                const svg = row.querySelector('svg');
+                const measures = [...row.querySelectorAll('.notation-measure[data-measure]')];
+                const complete = fits(box) && fits(svg?.getBoundingClientRect())
+                  && measures.every(bar => fits(bar.getBoundingClientRect()));
+                rows.push({
+                  numbers: measures.map(bar => Number(bar.dataset.measure) + 1),
+                  complete, top: box.top, bottom: box.bottom,
+                  noScroll: noHorizontalScroll(row.closest('.notation-row'))
+                });
+              }
+              const completeRows = rows.filter(row => row.complete).length;
+              const measureNumbers = rows.flatMap(row => row.numbers);
+              const zoom = document.querySelector('[data-zoom-value]')?.textContent.trim();
+              const pageReady = zoom === '100%' && rows.length === 4 && completeRows === 4
+                && rows.every(row => row.numbers.length === 4 && row.noScroll)
+                && measureNumbers.every((number, index) => number === \(firstMeasure) + index)
+                && noHorizontalScroll(paperNode) && !!document.querySelector('#notation .notation-hit');
               const ready = innerWidth === \(Int(view.bounds.width)) && innerHeight === \(Int(view.bounds.height))
                 && document.readyState === 'complete' && document.fonts.status === 'loaded' && artLoaded
                 && (!items.includes('#seek') || (!!paper && !!bounds[0] && bounds[0][1] >= paper.top - 1
                   && bounds[0][1] + bounds[0][3] <= paper.bottom + 1))
                 && bounds.every(rect => rect && rect[2] > 0 && rect[3] > 0)
-                && (!(items[0].includes('notation-root') || items.includes('#seek')) || (visibleRows.length >= 2 &&
-                    visibleRows.every(row => row.querySelector('svg')) && !!document.querySelector('.notation-hit')));
+                && (!score || pageReady);
               return JSON.stringify({
-                ready, artLoaded, visibleRows: visibleRows.length, width: innerWidth, height: innerHeight, scrollWidth: root.scrollWidth,
+                ready, artLoaded, visibleRows: rows.length, completeRows, measureNumbers, rows, zoom, clip,
+                expectedFirstMeasure: score ? \(firstMeasure) : undefined,
+                paperWidth: paperNode?.clientWidth, paperScrollWidth: paperNode?.scrollWidth,
+                width: innerWidth, height: innerHeight, scrollWidth: root.scrollWidth,
                 visualWidth: visualViewport.width, visualHeight: visualViewport.height,
                 selectors: items, bounds, path: location.pathname + location.search,
                 alert: document.querySelector('[role=alert], .empty-state')?.textContent?.slice(0, 120)

@@ -905,7 +905,13 @@ function bindPractice() {
   };
   $("#restart").onclick = restartPractice;
   $("#prev-measure").onclick = () => seekMeasure(-1);
-  $("#seek").oninput = (e) => player.seek(+e.target.value);
+  $("#seek").oninput = (e) => {
+    const beat = +e.target.value;
+    player.seek(beat);
+    // A deliberate scrub takes priority over a recent manual page turn.
+    if (state.renderer?.paged && state.follow)
+      state.renderer.setBeat(beat, { reveal: true });
+  };
   $("#volume").oninput = (e) => {
     state.volume = +e.target.value;
     player.configure(configuration());
@@ -1167,8 +1173,53 @@ function updateFrame(beat, active = []) {
     k.classList.toggle("active-left", hand === "left");
   });
 }
+function scoreHeading(paper, score) {
+  const heading = document.createElement("div");
+  heading.className = "practice-score-heading";
+  const title = esc(practiceTitle(score.title));
+  const displayTitle = state.publicId ? esc(shortTitle(score.title)) : title;
+  const meter = (
+    score.measureMap?.[0]?.timeSignature || score.timeSignature
+  ).join("/");
+  heading.innerHTML = `<span class="score-meter">${meter} <span aria-label="原速">♩ = ${score.tempo}</span></span>
+    <h1 class="practice-current" title="${title}">${displayTitle}</h1>
+    <span class="score-credit">${esc(state.publicId ? shortComposer(score.composer) : score.composer === "未知" ? "" : score.composer || "")}</span>
+    <div class="score-pagination" role="group" aria-label="乐谱翻页" hidden>
+      <button data-page-step="-1" aria-label="上一页" title="上一页">${icon("chevron-right")}</button>
+      <output aria-live="polite" aria-atomic="true"></output>
+      <button data-page-step="1" aria-label="下一页" title="下一页">${icon("chevron-right")}</button>
+    </div>`;
+  const pager = heading.querySelector(".score-pagination");
+  const [back, next] = pager.querySelectorAll("button");
+  const counter = pager.querySelector("output");
+  for (const button of [back, next])
+    button.onclick = () =>
+      state.renderer?.turnPage?.(Number(button.dataset.pageStep));
+  return (index = 0, total = 0) => {
+    const paged = total > 0;
+    paper.parentElement.classList.toggle("has-score-pages", paged);
+    // Keep the title and page controls above the scroller. The height left
+    // inside the scroller is the exact budget for four complete systems.
+    if (paged && heading.parentElement !== paper.parentElement)
+      paper.before(heading);
+    else if (!paged && heading.parentElement !== paper) paper.prepend(heading);
+    pager.hidden = total <= 1;
+    if (!paged) return;
+    back.disabled = index === 0;
+    next.disabled = index === total - 1;
+    counter.textContent = `${index + 1} / ${total}`;
+    counter.setAttribute("aria-label", `第 ${index + 1} 页，共 ${total} 页`);
+  };
+}
+
 function drawNotation() {
   try {
+    const paper = $("#notation");
+    paper.parentElement.querySelector(".practice-score-heading")?.remove();
+    paper.parentElement.classList.remove("has-score-pages");
+    const placeHeading = scoreHeading(paper, state.score);
+    const canPage =
+      state.section === "piano" && ["staff", "numbered"].includes(state.mode);
     const renderScore =
       state.mode === "source"
         ? renderSourceNotation
@@ -1176,7 +1227,7 @@ function drawNotation() {
           ? renderGuitarTab
           : (container, score, options) =>
               state.renderPractice(container, options);
-    state.renderer = renderScore($("#notation"), state.score, {
+    state.renderer = renderScore(paper, state.score, {
       mode: state.mode,
       sourceNotation: originalNotation(),
       showHelp: false,
@@ -1188,21 +1239,12 @@ function drawNotation() {
       onSeek: (beat) => player.seek(beat),
       // Keep every note at a readable size; a pinch resizes the score.
       overflow: "scroll",
+      onPageChange: canPage ? placeHeading : undefined,
       zoom: state.zoom,
       onZoom: (zoom) => setZoom(zoom, true),
     });
-    const score = state.score;
-    const heading = document.createElement("div");
-    heading.className = "practice-score-heading";
-    const title = esc(practiceTitle(score.title));
-    const displayTitle = state.publicId ? esc(shortTitle(score.title)) : title;
-    const meter = (
-      score.measureMap?.[0]?.timeSignature || score.timeSignature
-    ).join("/");
-    heading.innerHTML = `<span class="score-meter">${meter} <span aria-label="原速">♩ = ${score.tempo}</span></span>
-      <h1 class="practice-current" title="${title}">${displayTitle}</h1>
-      <span class="score-credit">${esc(state.publicId ? shortComposer(score.composer) : score.composer === "未知" ? "" : score.composer || "")}</span>`;
-    $("#notation").prepend(heading);
+    if (!state.renderer.paged) placeHeading();
+    refreshIcons();
     state.renderer.setBeat(state.beat);
     refreshZoomUI();
   } catch (e) {

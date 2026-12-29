@@ -19,6 +19,7 @@ import {
   numberedColumns,
   numberedDuration,
   planSystems,
+  spaceSystem,
 } from "../lib/notation-layout.mjs";
 import { tonalityLabel } from "../lib/score-arrangement.mjs";
 import {
@@ -35,6 +36,8 @@ const ZOOM_MIN = 0.6,
 // A system may shrink this far to fit its row. Past that it keeps its size and
 // the row scrolls sideways, so a dense bar never becomes too small to read.
 const MIN_FIT = 0.8;
+const SYSTEMS_PER_PAGE = 4;
+const PAGE_GAP = 4;
 export const clampNotationZoom = (value) =>
   Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Number(value) || 1));
 // Keep the awaitable interface used by renderers, tests and print. A visit
@@ -296,6 +299,9 @@ function renderSystems(container, score, options, derived) {
   container.replaceChildren(root);
   let systems = [],
     measures = [],
+    pageSize = 0,
+    pageCount = 0,
+    pageIndex = 0,
     beatNow = 0,
     currentIndex = -1,
     destroyed = false,
@@ -311,6 +317,42 @@ function renderSystems(container, score, options, derived) {
     pinch = null,
     visibilityObserver;
   const paintQueue = new Set();
+  // Opt in only from the practice room. Editors, audio previews, phone-sized
+  // windows and print layouts keep their own line breaks. A manual magnification
+  // beyond 100% opens the continuous, larger-note view.
+  function tabletLineCount() {
+    if (
+      !scrollable ||
+      !options.onPageChange ||
+      zoom > 1 ||
+      !["numbered", "staff"].includes(mode) ||
+      window.innerWidth < 500 ||
+      window.innerWidth > 1400 ||
+      window.innerHeight < 500
+    )
+      return 0;
+    return Math.round(4 / zoom);
+  }
+  function visiblePage() {
+    return Math.max(
+      0,
+      Math.min(
+        pageCount - 1,
+        Math.round(container.scrollTop / Math.max(1, measuredHeight)),
+      ),
+    );
+  }
+  function showPage(index, animate = false) {
+    const target = Math.max(0, Math.min(pageCount - 1, index));
+    const top = target * measuredHeight;
+    if (target !== pageIndex) {
+      pageIndex = target;
+      options.onPageChange(target, pageCount);
+    }
+    if (Math.abs(container.scrollTop - top) < 0.5) return;
+    if (animate) container.scrollTo({ top, behavior: scrollBehavior() });
+    else container.scrollTop = top;
+  }
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   // A reader who scrolls by hand keeps their place for a moment, instead of
   // being pulled back to the playing bar.
@@ -490,6 +532,21 @@ function renderSystems(container, score, options, derived) {
         Math.ceil((43 - Math.min(43, ...lower.map((n) => n.midi))) / 12) * 36,
       );
     const effectExtra = hasEffects ? 22 : 0;
+    if (pageSize) {
+      // VexFlow includes four staff spaces above each stave. In a fixed
+      // four-system page keep those spaces, trim outer margins and reserve
+      // the actual ledger-line distance rather than rounding up an octave.
+      const above =
+        Math.max(0, Math.max(77, ...upper.map((n) => n.midi)) - 77) * 3 +
+        effectExtra;
+      const below =
+        Math.max(0, 43 - Math.min(43, ...lower.map((n) => n.midi))) * 3;
+      return {
+        topY: 15 + above,
+        bottomY: 112 + above,
+        height: 219 + above + below,
+      };
+    }
     return {
       topY: 28 + topExtra + effectExtra,
       bottomY: 137 + topExtra + effectExtra,
@@ -1805,6 +1862,16 @@ function renderSystems(container, score, options, derived) {
   // the old scroll offset may now point at a completely different measure.
   function captureAnchor() {
     if (!systems.length || !container.getBoundingClientRect) return null;
+    if (pageSize) {
+      const page = visiblePage();
+      if (currentIndex >= 0 && Math.floor(currentIndex / pageSize) === page)
+        return currentIndex === 0
+          ? { start: true }
+          : { measure: currentIndex, center: 0.5 };
+      return page === 0
+        ? { start: true }
+        : { measure: page * pageSize, ratio: 0 };
+    }
     const atStart = container.scrollTop <= 0;
     if (atStart && currentIndex <= 0) return { start: true };
     const { top, bottom, height } = container.getBoundingClientRect();
@@ -1836,10 +1903,24 @@ function renderSystems(container, score, options, derived) {
     };
   }
   function rememberPosition() {
-    if (!destroyed && !pinch && measuredWidth === container.clientWidth)
-      readingPosition = captureAnchor();
+    if (
+      destroyed ||
+      pinch ||
+      measuredWidth !== container.clientWidth ||
+      (pageSize && measuredHeight !== container.clientHeight)
+    )
+      return;
+    if (pageSize && pageIndex !== visiblePage()) {
+      pageIndex = visiblePage();
+      options.onPageChange(pageIndex, pageCount);
+    }
+    readingPosition = captureAnchor();
   }
   function restoreAnchor(anchor) {
+    if (pageSize) {
+      showPage(Math.floor((anchor?.measure ?? 0) / pageSize));
+      return;
+    }
     if (anchor?.start) {
       container.scrollTop = 0;
       return;
@@ -1893,6 +1974,7 @@ function renderSystems(container, score, options, derived) {
   }
   function sizeSystem(system) {
     const { host } = system;
+    if (pageSize) return;
     host.style.aspectRatio = `${system.width} / ${system.dimensions.height}`;
     if (!scrollable || layoutWidth / system.width >= MIN_FIT) return;
     system.displayWidth = Math.ceil(system.width * MIN_FIT * zoom);
@@ -1909,6 +1991,11 @@ function renderSystems(container, score, options, derived) {
     if (destroyed) return;
     visibilityObserver?.disconnect();
     paintQueue.clear();
+    const perLine = tabletLineCount();
+    pageSize = perLine * SYSTEMS_PER_PAGE;
+    pageCount = pageSize ? Math.ceil(measureCount / pageSize) : 0;
+    pageIndex = Math.max(0, Math.min(pageIndex, pageCount - 1));
+    options.onPageChange?.(pageIndex, pageCount);
     measuredWidth = container.clientWidth || 0;
     measuredHeight = container.clientHeight || 0;
     const available = scrollable
@@ -1919,8 +2006,9 @@ function renderSystems(container, score, options, derived) {
       ? Math.max(240, Math.floor(available / zoom))
       : available;
     systems = planSystems(score, layoutWidth, mode, {
-      compact: scrollable && layoutWidth < 560,
+      compact: scrollable && (layoutWidth < 560 || !!pageSize),
       numberedWidth: (index) => columns(index).width,
+      measuresPerLine: perLine,
     });
     measures = [];
     systemsHost.replaceChildren();
@@ -1942,6 +2030,11 @@ function renderSystems(container, score, options, derived) {
               : { rootMargin: "700px" },
           )
         : null;
+    let page;
+    const lineHeight = Math.max(
+      1,
+      (measuredHeight - PAGE_GAP * (SYSTEMS_PER_PAGE + 1)) / SYSTEMS_PER_PAGE,
+    );
     for (const system of systems) {
       try {
         system.dimensions = systemDimensions(system);
@@ -1962,7 +2055,30 @@ function renderSystems(container, score, options, derived) {
       system.row = null;
       system.rowTarget = 0;
       system.viewWidth = available;
-      systemsHost.append(host);
+      if (pageSize) {
+        if (system.index % SYSTEMS_PER_PAGE === 0) {
+          const number = Math.floor(system.index / SYSTEMS_PER_PAGE);
+          page = document.createElement("div");
+          page.className = "notation-page";
+          page.dataset.page = number;
+          page.setAttribute("role", "group");
+          page.setAttribute(
+            "aria-label",
+            `第 ${number + 1} 页，第 ${number * pageSize + 1} 至 ${Math.min(measureCount, (number + 1) * pageSize)} 小节`,
+          );
+          page.style.height = measuredHeight + "px";
+          page.style.gap = page.style.paddingBlock = PAGE_GAP + "px";
+          page.style.gridTemplateRows = `repeat(${SYSTEMS_PER_PAGE}, minmax(0, 1fr))`;
+          systemsHost.append(page);
+        }
+        // Lay out wider staves for shallow slots, keeping the SVG scale
+        // uniform across axes. Never squeeze the glyphs or drop dense bars.
+        const requiredWidth =
+          (available * system.dimensions.height) / lineHeight;
+        if (requiredWidth > system.width)
+          spaceSystem(system, requiredWidth, mode === "numbered" ? 8 : 16);
+        page.append(host);
+      } else systemsHost.append(host);
       sizeSystem(system);
       for (const info of system.bars) {
         info.system = system;
@@ -1990,7 +2106,11 @@ function renderSystems(container, score, options, derived) {
   }
   function relayout() {
     const anchor = scrollable ? (readingPosition ?? captureAnchor()) : null;
-    if (Math.abs(container.clientWidth - measuredWidth) >= 8) {
+    if (
+      Math.abs(container.clientWidth - measuredWidth) >= 8 ||
+      tabletLineCount() * SYSTEMS_PER_PAGE !== pageSize ||
+      (pageSize && measuredHeight !== container.clientHeight)
+    ) {
       rebuild();
       restoreAnchor(anchor);
     } else {
@@ -2014,6 +2134,11 @@ function renderSystems(container, score, options, derived) {
       // Look the bar up again: a rebuild may have replaced its system.
       const info = measures[followIndex];
       if (destroyed || !info || followHeld()) return;
+      if (pageSize) {
+        const next = Math.floor(info.index / pageSize);
+        if (pageIndex !== next || next !== visiblePage()) showPage(next);
+        return;
+      }
       const bounds = info.system.host.getBoundingClientRect(),
         viewport = container.getBoundingClientRect();
       if (
@@ -2089,9 +2214,11 @@ function renderSystems(container, score, options, derived) {
           clearTimeout(resizeTimer);
           if (
             destroyed ||
-            (Math.abs(container.clientWidth - measuredWidth) < 8 &&
+            (tabletLineCount() * SYSTEMS_PER_PAGE === pageSize &&
+              Math.abs(container.clientWidth - measuredWidth) < 8 &&
               (!scrollable ||
-                Math.abs(container.clientHeight - measuredHeight) < 8))
+                Math.abs(container.clientHeight - measuredHeight) <
+                  (pageSize ? 1 : 8)))
           )
             return;
           // Let the sidebar finish moving before re-engraving the paper.
@@ -2180,6 +2307,9 @@ function renderSystems(container, score, options, derived) {
     container.addEventListener(type, handler, config);
   return {
     setZoom,
+    get paged() {
+      return !!pageSize;
+    },
     get zoom() {
       return zoom;
     },
@@ -2187,6 +2317,10 @@ function renderSystems(container, score, options, derived) {
     turnPage(direction) {
       if (destroyed) return;
       holdFollow(4000);
+      if (pageSize) {
+        showPage(pageIndex + Math.sign(direction), true);
+        return;
+      }
       container.scrollBy({
         top: direction * Math.max(120, container.clientHeight * 0.82),
         behavior: scrollBehavior(),

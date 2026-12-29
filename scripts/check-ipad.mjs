@@ -19,13 +19,203 @@ const sizes = [
   [960, 640],
   [981, 720],
   [507, 768],
+  [500, 500],
+  [1400, 900],
   [375, 768],
 ];
+
+// The test piece has 105 bars. DOM measure indices are zero-based, while
+// the page numbers below use the one-based labels seen by the reader.
+export async function checkScorePage(page, name, first, mode, issues) {
+  const { width, height } = page.viewportSize();
+  if (width < 500 || width > 1400 || height < 500 || first == null) return;
+  const expected = Array.from(
+    { length: Math.min(16, 106 - first) },
+    (_, i) => first + i,
+  );
+  // A turn can involve native scroll snapping and deferred SVG engraving.
+  await page
+    .waitForFunction(
+      (first) => {
+        const paper = document.querySelector("#notation");
+        if (!paper) return false;
+        const { top, bottom } = paper.getBoundingClientRect();
+        const rows = [...paper.querySelectorAll(".notation-system")].filter(
+          (row) => {
+            const box = row.getBoundingClientRect();
+            return box.bottom > top + 1 && box.top < bottom - 1;
+          },
+        );
+        return (
+          rows[0]?.querySelector(".notation-measure[data-measure]")?.dataset
+            .measure === String(first - 1) &&
+          rows.every((row) => row.querySelector("svg")) &&
+          Math.abs(paper.scrollTop - ((first - 1) / 16) * paper.clientHeight) <=
+            1
+        );
+      },
+      first,
+      { timeout: 5000 },
+    )
+    .catch(() => issues.push(name + " page turn did not settle"));
+  const result = await page.evaluate(() => {
+    const paper = document.querySelector("#notation");
+    if (!paper) return null;
+    const bounds = paper.getBoundingClientRect();
+    const heading = document.querySelector(".practice-score-heading");
+    const rect = (box) => [box.left, box.top, box.right, box.bottom];
+    const inside = (box, area) =>
+      box.width > 0 &&
+      box.height > 0 &&
+      box.left >= area.left - 1 &&
+      box.right <= area.right + 1 &&
+      box.top >= area.top - 1 &&
+      box.bottom <= area.bottom + 1;
+    const rows = [];
+    for (const row of paper.querySelectorAll(".notation-system")) {
+      const box = row.getBoundingClientRect();
+      if (box.bottom <= bounds.top + 1 || box.top >= bounds.bottom - 1)
+        continue;
+      const svg = row.querySelector("svg");
+      const ink = svg?.getBoundingClientRect();
+      const measures = [
+        ...row.querySelectorAll("svg .notation-measure[data-measure]"),
+      ];
+      const scroller = row.closest(".notation-row") || row;
+      rows.push({
+        box: rect(box),
+        svg: ink && rect(ink),
+        bars: measures.map((m) => Number(m.dataset.measure) + 1),
+        complete:
+          inside(box, bounds) &&
+          !!ink &&
+          inside(ink, box) &&
+          getComputedStyle(svg).visibility === "visible" &&
+          measures.every((m) => inside(m.getBoundingClientRect(), ink)),
+        overflow: scroller.scrollWidth - scroller.clientWidth,
+        scrollLeft: scroller.scrollLeft,
+      });
+    }
+    return {
+      paper: rect(bounds),
+      pageHeight: paper.clientHeight,
+      heading: heading && rect(heading.getBoundingClientRect()),
+      counter: heading?.querySelector(".score-pagination output")?.textContent,
+      scrollTop: paper.scrollTop,
+      overflow: paper.scrollWidth - paper.clientWidth,
+      zoom: document.querySelector("[data-zoom-value]")?.textContent,
+      mode: paper.querySelector("[data-mode]")?.dataset.mode,
+      current:
+        Number(
+          paper.querySelector(".notation-measure.is-current")?.dataset.measure,
+        ) + 1,
+      rows,
+    };
+  });
+  const fail = (reason) => issues.push(name + " " + reason);
+  if (!result) {
+    fail("missing score paper");
+    return;
+  }
+  if (result.zoom !== "100%") fail("expected the default 100% zoom");
+  if (result.mode !== mode) fail("expected " + mode + " notation");
+  if (first === 49 && !name.includes("-turn-") && result.current !== 50)
+    fail("lost the selected measure");
+  if (result.counter !== `${(first - 1) / 16 + 1} / 7`)
+    fail("page counter does not match the visible measures");
+  if (Math.abs(result.scrollTop - ((first - 1) / 16) * result.pageHeight) > 1)
+    fail("scroll did not snap to the start of the page");
+  if (
+    !result.heading ||
+    result.heading[1] < -1 ||
+    result.heading[3] > result.paper[1] + 1 ||
+    result.heading[3] <= result.heading[1]
+  )
+    fail("score heading is hidden or overlaps the paper");
+  if (result.overflow > 1) fail("paper requires horizontal scrolling");
+  const expectedRows = [];
+  for (let i = 0; i < expected.length; i += 4)
+    expectedRows.push(expected.slice(i, i + 4));
+  const actual = result.rows.map((row) => row.bars);
+  if (JSON.stringify(actual) !== JSON.stringify(expectedRows))
+    fail(
+      "expected " +
+        JSON.stringify(expectedRows) +
+        ", saw " +
+        JSON.stringify(actual),
+    );
+  for (const [index, row] of result.rows.entries()) {
+    if (!row.complete) fail("clipped or missing SVG on line " + (index + 1));
+    if (row.overflow > 1 || Math.abs(row.scrollLeft) > 1)
+      fail("horizontal scrolling on line " + (index + 1));
+    if (index && row.box[1] < result.rows[index - 1].box[3] - 1)
+      fail("overlapping score lines");
+  }
+  return { expected: expectedRows, ...result };
+}
+
+export async function seekMiddle(page) {
+  await page.locator("#seek").evaluate((t) => {
+    t.value = String(Number(t.max) * 0.47);
+    t.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await page
+    .locator('#notation .notation-measure.is-current[data-measure="49"]')
+    .waitFor();
+}
+
+export async function scrollToMeasure72(page) {
+  await page.locator("#notation").evaluate((paper) => {
+    const row = [...paper.querySelectorAll(".notation-system")].find(
+      (r) =>
+        Number(r.dataset.firstMeasure) <= 71 &&
+        Number(r.dataset.lastMeasure) >= 71,
+    );
+    const target = row.closest(".notation-page");
+    paper.scrollTop +=
+      target.getBoundingClientRect().top -
+      paper.getBoundingClientRect().top +
+      8;
+  });
+}
+
+export async function checkPageTurns(page, shot, mode, resize) {
+  const { width, height } = page.viewportSize();
+  const next = '[data-page-step="1"]';
+  const previous = '[data-page-step="-1"]';
+  const turn = async (selector, first, label) => {
+    await page.tap(selector);
+    await shot(mode + "-" + label, true, first);
+  };
+  await turn(next, 17, "second");
+  await resize(834, 1194);
+  await shot(mode + "-second", true, 17);
+  await resize(width, height);
+  await turn(previous, 1, "first");
+  await page.keyboard.press("PageDown");
+  await shot(mode + "-page-down", true, 17);
+  await page.keyboard.press("PageUp");
+  await shot(mode + "-page-up", true, 1);
+  for (let first = 17; first <= 97; first += 16)
+    await turn(next, first, "turn-" + first);
+  for (const [w, h] of [
+    [834, 1194],
+    [507, 768],
+  ]) {
+    await resize(w, h);
+    await shot(mode + "-last", true, 97);
+  }
+  await resize(width, height);
+  await turn(previous, 81, "previous");
+  await page.tap("#restart");
+  await shot(mode + "-restart", true, 1);
+}
 export async function checkIPad(page, engine, sample) {
   const folder = "output/ipad-layout/" + engine;
   await mkdir(folder, { recursive: true });
   const report = [],
     issues = [];
+  let scoreMode = "numbered";
   const visible = (s) => page.locator(s).first().waitFor();
   const windowSize = async (width, height) => {
     await page.setViewportSize({ width, height });
@@ -39,9 +229,16 @@ export async function checkIPad(page, engine, sample) {
     // Wait beyond the score resize debounce. Motion is reduced by this context.
     await page.waitForTimeout(230);
   };
-  const shot = async (view, capture = true) => {
+  const shot = async (view, capture = true, first = null) => {
     const { width, height } = page.viewportSize();
     const name = `${view}-${width}x${height}`;
+    const scorePage = await checkScorePage(
+      page,
+      name,
+      first,
+      scoreMode,
+      issues,
+    );
     if (await page.locator("#notation .notation-system").count()) {
       // First paint is lazy. Every visible row must actually receive notes.
       await page
@@ -123,6 +320,7 @@ export async function checkIPad(page, engine, sample) {
         errors: document.querySelectorAll(".notation-error").length,
       };
     });
+    record.scorePage = scorePage;
     report.push({ name, ...record });
     if (capture) await page.screenshot({ path: folder + "/" + name + ".png" });
     const check = (condition, label) => {
@@ -146,10 +344,16 @@ export async function checkIPad(page, engine, sample) {
     const b = record.boxes;
     if (view === "home" && width >= 741 && height >= 1024)
       check(record.rows >= 12, "tall homepage stopped after five rows");
+    if (first !== null) check(!!b["#notation"], "missing score paper");
     if (b["#notation"]) {
-      if (view === "numbered")
+      if (first === 1)
         check(record.scroll < 2, "score title clipped after rotation");
-      if (["staff", "selection", "playing", "with-keys"].includes(view)) {
+      if (
+        ["staff", "selection", "playing", "with-keys"].includes(view) ||
+        (view.startsWith("staff-") &&
+          first === 49 &&
+          !view.startsWith("staff-turn-"))
+      ) {
         const current =
           b[".notation-measure.is-current .notation-measure-shade"];
         const paper = b["#notation"];
@@ -245,7 +449,11 @@ export async function checkIPad(page, engine, sample) {
     await visible("#notation [data-mode=numbered] svg");
     for (const [w, h] of sizes) {
       await windowSize(w, h);
-      await shot("numbered", [834, 1194, 744, 1024, 507, 1366].includes(w));
+      await shot(
+        "numbered",
+        [834, 1194, 744, 1024, 507, 1366, 500, 1400].includes(w),
+        1,
+      );
     }
     await windowSize(834, 1194);
     const scale = page.locator(".practice-layout-bar [data-zoom-value]");
@@ -256,7 +464,7 @@ export async function checkIPad(page, engine, sample) {
     assert.equal(await scale.innerText(), initial);
     await page.tap('.practice-layout-bar [data-layout="sidebar"]');
     await visible("#tempo-number");
-    await shot("settings");
+    await shot("settings", true, 1);
     const beforeKeys = await page.inputValue("#seek");
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("PageDown");
@@ -275,7 +483,7 @@ export async function checkIPad(page, engine, sample) {
       await page.tap('.practice-layout-bar [data-layout="focus"]');
       await page.locator(".app-header").waitFor({ state: "hidden" });
       await windowSize(w, h);
-      await shot("focus");
+      await shot("focus", true, 1);
       await page.keyboard.press("Escape");
       await visible(".app-header");
     }
@@ -294,7 +502,7 @@ export async function checkIPad(page, engine, sample) {
     }
     await page.tap('.practice-layout-bar [data-layout="keyboard"]');
     await visible(".piano-key");
-    await shot("keyboard");
+    await shot("keyboard", true, 1);
     await page.tap('.practice-layout-bar [data-layout="keyboard"]');
     // Tap a measure visible near the foot of the first page. No scroll event
     // occurs before resizing, but the reader now cares about that measure.
@@ -304,10 +512,10 @@ export async function checkIPad(page, engine, sample) {
       .first()
       .tap();
     await visible('#notation .notation-measure.is-current[data-measure="8"]');
-    await shot("selection");
+    await shot("selection", true, 1);
     await page.tap('.practice-layout-bar [data-layout="keyboard"]');
     await windowSize(1194, 834);
-    await shot("with-keys");
+    await shot("with-keys", true, 1);
     await page.tap('.practice-layout-bar [data-layout="keyboard"]');
     await windowSize(1194, 834);
     await page.locator("#notation").evaluate((paper) => {
@@ -315,7 +523,7 @@ export async function checkIPad(page, engine, sample) {
     });
     await page.waitForTimeout(100);
     await windowSize(507, 768);
-    await shot("selection");
+    await shot("selection", true, 1);
     await windowSize(1194, 834);
     await page.tap("#play");
     await visible("#play.playing");
@@ -328,7 +536,7 @@ export async function checkIPad(page, engine, sample) {
       (n) => Number(document.querySelector("#seek").value) > n,
       started,
     );
-    await shot("playing");
+    await shot("playing", true, 1);
     await windowSize(1194, 834);
     assert.ok(await page.locator("#play.playing").isVisible());
     await page.tap("#play");
@@ -336,12 +544,26 @@ export async function checkIPad(page, engine, sample) {
     const paused = await page.inputValue("#seek");
     await page.waitForTimeout(180);
     assert.equal(await page.inputValue("#seek"), paused);
+    await page.tap("#restart");
+    await checkPageTurns(page, shot, "numbered", windowSize);
+    await seekMiddle(page);
+    await shot("numbered-middle", true, 49);
+    await windowSize(834, 1194);
+    await shot("numbered-middle", true, 49);
+    await windowSize(507, 768);
+    await shot("numbered-middle", true, 49);
+    await windowSize(834, 1194);
+    await page.tap("#restart");
     await page.tap('.notation-switch [data-mode="staff"]');
+    scoreMode = "staff";
     await visible("#notation [data-mode=staff] svg");
-    await page.locator("#seek").evaluate((t) => {
-      t.value = String(Number(t.max) * 0.47);
-      t.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    for (const [w, h] of sizes) {
+      await windowSize(w, h);
+      await shot("staff-first", [834, 1194, 507, 500, 1400].includes(w), 1);
+    }
+    await windowSize(1194, 834);
+    await checkPageTurns(page, shot, "staff", windowSize);
+    await seekMiddle(page);
     const seek = await page.inputValue("#seek");
     assert.ok(Number(seek) > 0);
     for (const [w, h] of [
@@ -353,7 +575,17 @@ export async function checkIPad(page, engine, sample) {
       await windowSize(w, h);
       await visible("#notation [data-mode=staff] svg");
       assert.equal(await page.inputValue("#seek"), seek);
-      await shot("staff");
+      await shot("staff", true, 49);
+    }
+    await windowSize(1194, 834);
+    for (const panel of ["keyboard", "focus"]) {
+      const button = '.practice-layout-bar [data-layout="' + panel + '"]';
+      await page.tap(button);
+      await windowSize(1194, 834);
+      await shot("staff-" + panel, true, 49);
+      await page.tap(button);
+      await windowSize(1194, 834);
+      await shot("staff-after-" + panel, true, 49);
     }
     const measure = 71;
     const locateBar = (n) =>
@@ -369,11 +601,8 @@ export async function checkIPad(page, engine, sample) {
           p = paper.getBoundingClientRect();
         return [b.top - p.top, b.bottom - p.top, p.height];
       }, n);
-    const [distance] = await locateBar(measure);
-    await page.locator("#notation").evaluate((paper, delta) => {
-      paper.scrollTop += delta - 4;
-    }, distance);
-    await page.waitForTimeout(120);
+    await scrollToMeasure72(page);
+    await shot("staff-manual", true, 65);
     await windowSize(834, 1194);
     const [start, end, height] = await locateBar(measure);
     assert.ok(
@@ -381,7 +610,7 @@ export async function checkIPad(page, engine, sample) {
       "manual page turn lost after rotation " +
         JSON.stringify([start, end, height]),
     );
-    await shot("manual");
+    await shot("manual", true, 65);
     await page.goto("/practice.html?view=audio");
     await visible("#choose-audio");
     for (const [w, h] of [
