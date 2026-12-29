@@ -1,4 +1,4 @@
-import { assetURL } from "../lib/asset-url.mjs";
+import { assetURL, brandMarkURL } from "../lib/asset-url.mjs";
 import { PUBLIC_SCORE_IDS } from "../lib/discovery-catalog.mjs";
 import { capabilities } from "./capabilities.js";
 import { esc, icon, read, refreshIcons } from "./ui.js";
@@ -77,7 +77,7 @@ export function mountDiscovery(
     `<button type="button" class="discover-play" data-listen="${esc(id)}" data-song="${esc(title)}" aria-label="试听${esc(title)}">${icon("play")}${label ? `<span>${label}</span>` : ""}</button>`;
   root.classList.add("discovery");
   root.innerHTML = `<header class="discover-header"><div class="discover-wrap">
-      <a class="discover-brand" aria-label="琴伴首页" href="${assetURL("/")}"><img alt="" width="34" height="34" src="${assetURL("/favicon.svg")}"><span>琴伴</span></a>
+      <a class="discover-brand" aria-label="琴伴首页" href="${assetURL("/")}"><img alt="" width="34" height="34" src="${brandMarkURL}"><span>琴伴</span></a>
       ${nav}
       <label class="discover-search">${icon("search")}<input type="search" id="discover-query" autocomplete="off" placeholder="搜索曲名、作曲家" aria-label="搜索公开乐谱" maxlength="100" value="${esc(initial.query || "")}"></label>
       ${hosted ? `<a class="discover-profile" href="${esc(signIn())}" aria-label="登录">${icon("user-round")}<span>登录</span></a>` : `<a class="discover-profile" href="${url("search")}" aria-label="更多曲谱">${icon("book-open")}<span>更多曲谱</span></a>`}

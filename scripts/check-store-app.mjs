@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { access, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, webkit } from "playwright";
@@ -28,6 +28,18 @@ const staffResource =
   /\/(?:Bravura|Academico(?:Bold)?|notation-staff|vexflow-core)-[^/]+\.(?:woff2|js)$/;
 const visible = async (page, selector) =>
   page.locator(selector).first().waitFor();
+const brandSource =
+  "data:image/svg+xml;base64," +
+  (await readFile("public/favicon.svg")).toString("base64");
+async function checkBrand(page, selector) {
+  const logo = page.locator(selector).first();
+  assert.equal(
+    await logo.getAttribute("src"),
+    brandSource,
+    "show the piano keys without waiting for a separate image request",
+  );
+  await logo.evaluate((image) => image.decode());
+}
 async function tab(name) {
   const context = await browser.newContext({
     baseURL: origin,
@@ -85,12 +97,14 @@ async function recovery(page) {
     times: 1,
   });
   await page.goto(link);
+  await checkBrand(page, ".app-startup img");
   await page.locator(".app-startup a").click();
   await visible(
     page,
     ".notation-root[data-mode=numbered] .notation-system svg",
   );
   assert.equal(new URL(page.url()).searchParams.get("score"), sample);
+  await checkBrand(page, ".brand-symbol");
   assert.deepEqual(
     downloads.filter((path) => staffResource.test(path)),
     [],
@@ -168,6 +182,7 @@ async function recovery(page) {
 }
 
 async function browse(page) {
+  await checkBrand(page, ".discover-brand img");
   await page.fill("#discover-query", "爱丽丝 贝多芬");
   assert.equal(await page.locator(".discover-row").count(), 1);
   await page.click(".discover-heart");
@@ -392,6 +407,7 @@ async function transcribe(page) {
     if (staffResource.test(pathname)) sheetRequests.push(pathname);
   });
   await page.goto("/practice.html?view=audio");
+  await checkBrand(page, ".brand-symbol");
   await page.setInputFiles("#audio-input", {
     buffer: wave(),
     name: "和弦校对.wav",

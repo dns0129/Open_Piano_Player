@@ -1,7 +1,18 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import { copyStoreAssets } from "./scripts/store-assets.mjs";
 const hosted = process.env.VITE_HOSTED_SITE === "1";
+// Keep the first paint and the mounted header independent of favicon requests.
+const brandMark = readFileSync(
+  new URL("./public/favicon.svg", import.meta.url),
+  "base64",
+);
 export default defineConfig({
+  define: {
+    "import.meta.env.QINBAN_BRAND_MARK": JSON.stringify(
+      `data:image/svg+xml;base64,${brandMark}`,
+    ),
+  },
   plugins: hosted
     ? [
         {

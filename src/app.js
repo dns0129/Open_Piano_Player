@@ -14,7 +14,7 @@ import { createTaskVault } from "./task-vault.js";
 import { createFullScoreClient } from "./full-score-client.js";
 import { starterScore } from "../lib/starter-score.mjs";
 import { isPublicScoreId } from "../lib/discovery-catalog.mjs";
-import { assetURL } from "../lib/asset-url.mjs";
+import { assetURL, brandMarkURL } from "../lib/asset-url.mjs";
 import {
   loadPublicScore,
   recordPublicScore,
@@ -518,7 +518,7 @@ function render() {
   state.renderer?.destroy();
   $("#app").innerHTML =
     `<div data-section="${state.section}" data-public="${!!state.publicId}" class="app-shell ${state.view === "practice" ? "has-practice" : ""}">
-${state.view === "practice" ? '<div class="practice-header-panel practice-fold"><div>' : ""}<header id="app-header" class="app-header"><a class="brand" href="${assetURL("/")}" aria-label="琴伴首页"><img class="brand-symbol" src="${assetURL("/favicon.svg")}" width="34" height="34" alt=""><span>琴伴</span></a>
+${state.view === "practice" ? '<div class="practice-header-panel practice-fold"><div>' : ""}<header id="app-header" class="app-header"><a class="brand" href="${assetURL("/")}" aria-label="琴伴首页"><img class="brand-symbol" src="${brandMarkURL}" width="34" height="34" alt=""><span>琴伴</span></a>
 <div class="instrument-sections" role="group" aria-label="乐器分区"><button data-section="piano" aria-pressed="${state.section === "piano"}" class="${state.section === "piano" ? "selected" : ""}">${icon("piano")}钢琴</button><button data-section="guitar" aria-pressed="${state.section === "guitar"}" class="${state.section === "guitar" ? "selected" : ""}">${icon("guitar")}吉他</button></div>
 <nav class="main-nav" aria-label="主导航"><button data-nav="practice" class="nav-tab ${state.view === "practice" ? "active" : ""}">${icon("music-2")}<span>练习室</span></button><button data-nav="library" class="nav-tab ${state.view === "library" ? "active" : ""}">${icon("book-open")}<span>我的曲库</span>${hosted ? "" : `<small>${availableScores().length}</small>`}</button><button data-nav="search" class="nav-tab ${state.view === "search" ? "active" : ""}">${icon("search")}<span>搜索</span></button>${state.section === "piano" ? `<button data-nav="audio" class="nav-tab ${state.view === "audio" ? "active" : ""}">${icon("audio-lines")}<span>音频转谱</span></button>` : ""}</nav>
 <div class="header-actions">${state.publicId && state.view === "practice" ? `<button class="icon-button" data-favourite aria-pressed="${readFavourites().has(state.publicId)}" aria-label="${readFavourites().has(state.publicId) ? "取消收藏" : "收藏到本机"}">${icon("heart")}</button>${hosted ? `<button class="icon-button" data-comments aria-label="乐谱评论">${icon("message-circle")}</button>` : ""}` : ""}${hosted ? '<a class="button quiet practice-account" href="/account.html">账号</a>' : ""}${capabilities.recognition && state.section === "piano" ? '<button class="button quiet" data-fullscore-jobs>识谱任务</button>' : ""}<button class="button quiet" data-upload aria-label="导入乐谱">${icon("upload")}<span>${capabilities.mode === "hosted" ? "导入数字谱" : "导入乐谱"}</span></button>${capabilities.recognition ? `<button class="icon-button" data-settings aria-label="AI 与设置" title="AI 与设置">${icon("sliders-horizontal")}</button>` : ""}</div></header>${state.view === "practice" ? "</div></div>" : ""}
