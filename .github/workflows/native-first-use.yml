@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   simulator:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 35
     strategy:
       fail-fast: false
