@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "score": {
+    "version": 1,
+    "id": "qinban-practice-demo",
+    "title": "C 大调练习示例",
+    "composer": "琴伴",
+    "tempo": 80,
+    "timeSignature": [
+      4,
+      4
+    ],
+    "keySignature": 0,
+    "source": {
+      "kind": "app-exercise",
+      "label": "琴伴 · C 大调基础练习"
+    },
+    "notes": [
+      {
+        "id": "l0",
+        "beat": 0,
+        "duration": 4,
+        "midi": 48,
+        "hand": "left",
+        "velocity": 0.55
+      },
+      {
+        "id": "r0",
+        "beat": 0,
+        "duration": 1,
+        "midi": 60,
+        "hand": "right",
+        "velocity": 0.78
+      },
+      {
+        "id": "r1",
+        "beat": 1,
+        "duration": 1,
+        "midi": 62,
+        "hand": "right",
+        "velocity": 0.78
+      },
+      {
+        "id": "r2",
+        "beat": 2,
+        "duration": 1,
+        "midi": 64,
+        "hand": "right",
+        "velocity": 0.78
+      },
+      {
+        "id": "r3",
+        "beat": 3,
+        "duration": 1,
+        "midi": 65,
+        "hand": "right",
+        "velocity": 0.78
+      },
+      {
+        "id": "l4",
+        "beat": 4,
+        "duration": 4,
+        "midi": 48,
+        "hand": "left",
+        "velocity": 0.55
+      },
+      {
+        "id": "r4",
+        "beat": 4,
+        "duration": 1,
+        "midi": 67,
+        "hand": "right",
+        "velocity": 0.78
+      },
+      {
+        "id": "r5",
+        "beat": 5,
+        "duration": 1,
+        "midi": 65,
+        "hand": "right",
+        "velocity": 0.78
+      },
+      {
+        "id": "r6",
+        "beat": 6,
+        "duration": 1,
+        "midi": 64,
+        "hand": "right",
+        "velocity": 0.78
+      },
+      {
+        "id": "r7",
+        "beat": 7,
+        "duration": 1,
+        "midi": 60,
+        "hand": "right",
+        "velocity": 0.78
+      }
+    ],
+    "durationBeats": 8
+  }
+}

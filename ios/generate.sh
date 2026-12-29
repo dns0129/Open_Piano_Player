@@ -6,4 +6,5 @@ if ! command -v xcodegen >/dev/null 2>&1; then
   exit 2
 fi
 python3 configure-storekit.py
+python3 bundle-library.py
 xcodegen generate --spec project.yml

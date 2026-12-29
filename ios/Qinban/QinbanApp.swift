@@ -1,91 +1,246 @@
 import SwiftUI
-import UIKit
-import WebKit
+import StoreKit
 
 @main
 @MainActor
 struct QinbanApp: App {
-    @StateObject private var model = WebAppModel()
+    @StateObject private var journey = FirstJourney()
 
     var body: some Scene {
-        WindowGroup { QinbanRootView(model: model) }
-    }
-}
-
-private struct QinbanRootView: View {
-    @ObservedObject var model: WebAppModel
-
-    var body: some View {
-        NavigationStack {
-            ZStack(alignment: .top) {
-                Color(red: 1, green: 0.996, blue: 0.984).ignoresSafeArea()
-                if let webView = model.webView {
-                    HostedWebView(webView: webView)
-                        .alert("琴伴", isPresented: Binding(
-                            get: { model.pageDialog != nil },
-                            set: { shown in
-                                guard !shown, let dialog = model.pageDialog else { return }
-                                // The selected button gets the first chance to reply.
-                                Task { @MainActor in model.answer(dialog, with: nil) }
-                            }
-                        ), presenting: model.pageDialog) { dialog in
-                            if dialog.allowsInput {
-                                TextField("修订编号", text: $model.dialogText).keyboardType(.numberPad)
-                            }
-                            Button("取消", role: .cancel) { model.answer(dialog, with: nil) }
-                            Button("确认") { model.answer(dialog, with: model.dialogText) }
-                        } message: { dialog in Text(dialog.message) }
-                }
-                if model.isLoading {
-                    ProgressView().progressViewStyle(.linear).tint(Color.accentColor)
-                        .accessibilityLabel("正在载入琴伴")
-                }
-                if let error = model.loadingError {
-                    VStack(spacing: 18) {
-                        Image(systemName: "pianokeys").font(.system(size: 42)).foregroundStyle(Color.accentColor)
-                        Text("暂时无法打开琴伴").font(.title3.weight(.semibold))
-                        Text(error).font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        Button("重新连接", action: model.reload).buttonStyle(.borderedProminent)
-                            .disabled(model.isLoading)
-                    }
-                    .padding(28).frame(maxWidth: 420, maxHeight: .infinity)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(red: 0.984, green: 0.973, blue: 0.937))
-                }
-            }
-            .navigationTitle("琴伴")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(model.canGoBack ? .visible : .hidden, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button(action: model.goBack) { Image(systemName: "chevron.left") }
-                        .disabled(!model.canGoBack).accessibilityLabel("返回")
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button(action: model.reload) { Image(systemName: "arrow.clockwise") }
-                        .disabled(model.isLoading).accessibilityLabel("重新载入")
-                }
-            }
-            .alert("琴伴", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
-                Button("知道了", role: .cancel) { model.notice = nil }
-            } message: { Text(model.notice ?? "") }
-            .sheet(item: $model.sharedFile, onDismiss: model.removeSharedFile) { item in
-                ShareSheet(url: item.url)
-            }
+        WindowGroup {
+            FirstRoot()
+                .environmentObject(journey)
+                .tint(LakeColor.pine)
         }
     }
 }
 
-private struct HostedWebView: UIViewRepresentable {
-    let webView: WKWebView
-    func makeUIView(context: Context) -> WKWebView { webView }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+struct FirstRoot: View {
+    @EnvironmentObject private var journey: FirstJourney
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        ZStack {
+            LakeColor.night.ignoresSafeArea()
+            Group {
+                switch journey.step {
+                case .account:
+                    AccountLanding()
+                case .tutorial:
+                    LakeTutorial()
+                case .library:
+                    NativeLibraryHome()
+                }
+            }
+            .transition(reduced ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
+        }
+        .animation(reduced ? .none : .easeInOut(duration: 0.48), value: journey.step)
+        .preferredColorScheme(journey.step == .library ? .light : .dark)
+        .task { await journey.configure() }
+        .onChange(of: phase) { value in
+            if value != .active { journey.player.pause() }
+            else { Task { await journey.revalidate() } }
+        }
+    }
 }
 
-private struct ShareSheet: UIViewControllerRepresentable {
-    let url: URL
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+enum MusicPath: String, CaseIterable, Codable {
+    case beginning = "钢琴入门", classics = "古典名曲", guitar = "吉他入门"
+
+    var firstID: String {
+        switch self {
+        case .beginning: return "qinban-practice-demo"
+        case .classics: return "intermediate-beethoven-woo59"
+        case .guitar: return "guitar-beginner-open-strings"
+        }
     }
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+
+    var icon: String {
+        switch self {
+        case .beginning: return "pianokeys"
+        case .classics: return "music.quarternote.3"
+        case .guitar: return "guitars"
+        }
+    }
+
+    func recommends(_ piece: NativePiece) -> Bool {
+        piece.level == (self == .beginning ? "入门" : self == .guitar ? "吉他" : "进阶")
+    }
+}
+
+struct PracticeProfile: Codable, Equatable {
+    var finished = false
+    var interest: MusicPath = .beginning
+    var saved = Set<String>()
+    var recent: String?
+    var positions = [String: Double]()
+    var rates = [String: Double]()
+}
+
+@MainActor
+final class FirstJourney: ObservableObject {
+    enum Step { case account, tutorial, library }
+    @Published private(set) var step: Step = .account
+    @Published private(set) var account = NativeAccount(baseURL: nil)
+    @Published private(set) var service: URL?
+    @Published private(set) var preparing = true
+    @Published var notice: String?
+    @Published var profile = PracticeProfile()
+    @Published var chosen: NativePiece?
+    @Published var loadError: String?
+    @Published var query = ""
+    let player = NativePlayer()
+
+    private var profileURL: URL?
+    private let storage: URL?
+    private var initialConfiguration = true
+    private var generation = UUID()
+
+    init(storage: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first) {
+        self.storage = storage
+    }
+
+    func configure(retry: Bool = false) async {
+        guard initialConfiguration || (retry && !preparing && account.session == nil) else { return }
+        initialConfiguration = false
+        preparing = true
+        defer { preparing = false }
+        do {
+            let destination: AppConfiguration.Destination
+            #if DEBUG
+            destination = .sandbox
+            #else
+            let receipt: VerificationResult<AppTransaction>
+            if retry { receipt = try await AppTransaction.refresh() }
+            else { receipt = try await AppTransaction.shared }
+            guard case .verified(let app) = receipt, app.bundleID == Bundle.main.bundleIdentifier,
+                  app.environment == .production || app.environment == .sandbox
+            else { throw NativeAccount.Failure.unconfigured }
+            destination = app.environment == .production ? .production : .sandbox
+            #endif
+            let url = try AppConfiguration.load(destination: destination).origin
+            guard !Task.isCancelled else { return }
+            service = url
+            account = NativeAccount(baseURL: url)
+            notice = nil
+        } catch {
+            service = nil
+            if retry { notice = unavailableMessage }
+        }
+    }
+
+    var unavailableMessage: String {
+        #if DEBUG
+        return "尚未配置测试账号服务。可先离线体验教程。"
+        #else
+        return "暂时无法连接账号服务。请检查网络后重试，或先离线体验。"
+        #endif
+    }
+
+    func enter(offline: Bool) {
+        let key: String
+        if offline {
+            account.cancel()
+            key = "guest"
+        } else {
+            guard let user = account.session?.user, user.state == "active",
+                  let id = UUID(uuidString: user.id), let host = service?.host else {
+                notice = "登录状态未确认，请重新登录。"
+                account.cancel()
+                return
+            }
+            key = host + "-" + id.uuidString
+        }
+        notice = nil
+        profileURL = storage?.appendingPathComponent("practice-" + key + ".json")
+        profile = PracticeProfile()
+        if let url = profileURL, let data = try? Data(contentsOf: url),
+           let stored = try? JSONDecoder().decode(PracticeProfile.self, from: data) {
+            profile = stored
+        }
+        let target = profile.recent ?? profile.interest.firstID
+        choose(NativeLibrary.items.first { $0.id == target } ?? NativeLibrary.items.first)
+        step = profile.finished ? .library : .tutorial
+    }
+
+    func choose(_ piece: NativePiece?) {
+        player.stop()
+        loadError = nil
+        do {
+            guard let piece else { throw NativeMusicError.missingResource }
+            let score = try piece.load()
+            player.load(score)
+            player.speed = 1
+            chosen = piece
+        } catch {
+            chosen = nil
+            loadError = "这份乐谱未能打开，请选择其他曲目。"
+        }
+    }
+
+    func select(_ path: MusicPath) {
+        profile.interest = path
+        choose(NativeLibrary.items.first { $0.id == path.firstID })
+    }
+
+    func tutorial() {
+        player.stop()
+        step = .tutorial
+    }
+
+    func finishTutorial() {
+        player.pause()
+        profile.finished = true
+        if let id = chosen?.id { profile.rates[id] = player.speed }
+        persist()
+        step = .library
+    }
+
+    func persist() {
+        guard let url = profileURL else { return }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(profile).write(to: url, options: [.atomic, .completeFileProtection])
+        } catch {
+            loadError = "本机未能保存练习偏好，请检查可用空间。"
+        }
+    }
+
+    func revalidate() async {
+        guard step != .account, account.session != nil else { return }
+        let current = account
+        do { try await current.validateSession() }
+        catch NativeAccount.Failure.expired {
+            guard current === account else { return }
+            exit()
+            notice = "登录已过期，请重新登录。"
+        } catch {
+            // Only bundled public music is available in this release.
+            // A network failure is not proof of revocation.
+        }
+    }
+
+    func exit() {
+        player.stop()
+        query = ""
+        chosen = nil
+        profileURL = nil
+        profile = PracticeProfile()
+        loadError = nil
+        notice = nil
+        let old = account
+        account = NativeAccount(baseURL: service)
+        let key = UUID()
+        generation = key
+        step = .account
+        Task {
+            do { try await old.logout() }
+            catch {
+                if generation == key && step == .account {
+                    notice = "本机已退出，网络异常，未能确认服务器会话已撤销。"
+                }
+            }
+        }
+    }
 }

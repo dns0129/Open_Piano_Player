@@ -1,0 +1,40 @@
+name: SwiftUI first use
+on:
+  workflow_dispatch:
+  push:
+    branches: ["codex/native-first-**"]
+    paths: ["ios/**", ".github/workflows/native-first-use.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: swiftui-first-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  simulator:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iPhone, iPad]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Swift targets
+        run: |
+          command -v xcodegen || brew install xcodegen
+          bash ios/generate.sh
+      - name: Run first-use interactions
+        run: bash ios/test-first-use.sh "${{ matrix.device }}"
+      - name: Save evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: first-use-${{ matrix.device }}
+          path: ${{ runner.temp }}/first-use
+          if-no-files-found: warn
+          retention-days: 5
+      - name: Run account, catalogue and playback tests
+        if: matrix.device == 'iPhone' && !cancelled()
+        run: bash ios/check.sh --test

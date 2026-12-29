@@ -29,10 +29,14 @@ targets:
         excludes:
           - Info.plist
           - NativeBridge.js
+          - WebAppModel.swift
           - PrivacyInfo.xcprivacy
           - Assets.xcassets
-      - path: Qinban/NativeBridge.js
+      - path: build/SelectedMusic
         buildPhase: resources
+      - path: ../public/audio/piano
+        buildPhase: resources
+        excludes: ["README.txt"]
       - path: Qinban/PrivacyInfo.xcprivacy
         buildPhase: resources
       - path: Qinban/Assets.xcassets
@@ -44,6 +48,36 @@ targets:
       base:
         PRODUCT_NAME: Qinban
         PRODUCT_MODULE_NAME: Qinban
+        INFOPLIST_FILE: Qinban/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    preBuildScripts:
+      - name: Validate App Store release configuration
+        script: bash "$SRCROOT/validate-release.sh"
+        basedOnDependencyAnalysis: false
+  QinbanHosted:
+    type: application
+    platform: iOS
+    sources:
+      - Hosted
+      - Qinban/AppConfiguration.swift
+      - Qinban/PageDialog.swift
+      - Qinban/WebAppModel.swift
+      - Qinban/QinbanStore.swift
+      - path: Qinban/NativeBridge.js
+        buildPhase: resources
+      - path: Qinban/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: Qinban/Assets.xcassets
+        buildPhase: resources
+    configFiles:
+      Debug: Configuration/App.xcconfig
+      Release: Configuration/App.xcconfig
+    settings:
+      base:
+        PRODUCT_NAME: QinbanHosted
+        PRODUCT_MODULE_NAME: QinbanHosted
         INFOPLIST_FILE: Qinban/Info.plist
         GENERATE_INFOPLIST_FILE: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -64,7 +98,33 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.qinban.tests
         GENERATE_INFOPLIST_FILE: "YES"
         CODE_SIGNING_ALLOWED: "NO"
+  QinbanUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [QinbanUITests]
+    dependencies:
+      - target: Qinban
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.qinban.uitests
+        TEST_TARGET_NAME: Qinban
 schemes:
+  QinbanHosted:
+    build:
+      targets:
+        QinbanHosted: all
+    run:
+      config: Debug
+  Qinban-FirstUse:
+    build:
+      targets:
+        Qinban: all
+        QinbanUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - QinbanUITests
   Qinban:
     build:
       targets:
@@ -81,7 +141,7 @@ schemes:
   Qinban-StoreKit-Local:
     build:
       targets:
-        Qinban: all
+        QinbanHosted: all
     run:
       config: Debug
       storeKitConfiguration: StoreKit/Qinban.local.storekit
