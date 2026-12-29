@@ -52,6 +52,9 @@ try {
   async function check(view, selector) {
     await page.locator(selector).first().waitFor();
     for (const [width, height] of [
+      [1440, 900],
+      [768, 1024],
+      [390, 844],
       [834, 1194],
       [1194, 834],
       [744, 1133],
@@ -61,8 +64,39 @@ try {
     ]) {
       await page.setViewportSize({ width, height });
       await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(
+        () =>
+          new Promise((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          ),
+      );
       await page.waitForTimeout(360);
       const name = `${view}-${width}x${height}`;
+      if (view === "score") {
+        await page
+          .waitForFunction(
+            () => {
+              const paper = document
+                .querySelector("#notation")
+                .getBoundingClientRect();
+              const visible = [
+                ...document.querySelectorAll("#notation .notation-system"),
+              ].filter((row) => {
+                const rect = row.getBoundingClientRect();
+                return (
+                  rect.bottom > paper.top + 1 && rect.top < paper.bottom - 1
+                );
+              });
+              return (
+                visible.length > 0 &&
+                visible.every((row) => row.querySelector("svg"))
+              );
+            },
+            null,
+            { timeout: 5000 },
+          )
+          .catch(() => errors.push(name + " unreadable score rows"));
+      }
       const box = await page.evaluate(() => {
         const header = document.querySelector(".app-header,.discover-header");
         const tools = document.querySelector(".practice-layout-bar");
@@ -77,6 +111,12 @@ try {
           headerOverflow: header.scrollWidth - header.clientWidth,
           toolsOverflow: tools ? tools.scrollWidth - tools.clientWidth : 0,
           dockBottom: dock?.bottom,
+          firstSongBottom: document
+            .querySelector(".discover-row")
+            ?.getBoundingClientRect().bottom,
+          navTop: document
+            .querySelector(".discover-nav")
+            ?.getBoundingClientRect().top,
           notationErrors: document.querySelectorAll(".notation-error").length,
         };
       });
@@ -89,11 +129,14 @@ try {
         box.toolsOverflow > 1 ||
         (view !== "home" && box.header > 80) ||
         (view === "score" && !(box.dockBottom <= height + 1)) ||
+        (view === "home" &&
+          width === 700 &&
+          !(box.firstSongBottom <= box.navTop + 1)) ||
         box.notationErrors
       ) {
         errors.push({ name, ...box });
       }
-      if (width === 834 || width === 700 || width === 1194)
+      if ([834, 700, 1194, 1440, 768, 390].includes(width))
         await page.screenshot({ path: join(out, name + ".png") });
     }
   }

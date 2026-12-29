@@ -15,6 +15,7 @@ const sizes = [
   [1133, 660],
   [744, 580],
   [700, 500],
+  [600, 540],
   [960, 640],
   [981, 720],
   [507, 768],
@@ -190,7 +191,7 @@ export async function checkIPad(page, engine, sample) {
     await visible('[aria-label="我的账号"]');
     for (const [w, h] of sizes) {
       await windowSize(w, h);
-      await shot("home", [834, 1194, 744, 1024, 507].includes(w));
+      await shot("home", [834, 1194, 744, 1024, 507, 600, 700].includes(w));
     }
     await windowSize(...sizes[0]);
     await page.fill("#discover-query", "爱丽丝 贝多芬");
