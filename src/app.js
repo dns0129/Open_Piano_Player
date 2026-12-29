@@ -549,7 +549,9 @@ ${state.view === "practice" ? '<div class="practice-mobile-nav-panel practice-fo
   bindCommon();
   if (state.view === "practice") {
     bindPractice();
-    disposePracticeLayout = mountPracticeLayout($(".app-shell"));
+    disposePracticeLayout = mountPracticeLayout($(".app-shell"), {
+      onPanelChange: () => state.renderer?.syncPageHeight?.(),
+    });
     drawNotation();
     updateFrame(state.beat, []);
     refreshInstrumentUI();
@@ -911,13 +913,7 @@ function bindPractice() {
   };
   $("#restart").onclick = restartPractice;
   $("#prev-measure").onclick = () => seekMeasure(-1);
-  $("#seek").oninput = (e) => {
-    const beat = +e.target.value;
-    player.seek(beat);
-    // A deliberate scrub takes priority over a recent manual page turn.
-    if (state.renderer?.paged && state.follow)
-      state.renderer.setBeat(beat, { reveal: true });
-  };
+  $("#seek").oninput = (e) => seekPractice(+e.target.value);
   $("#volume").oninput = (e) => {
     state.volume = +e.target.value;
     player.configure(configuration());
@@ -1013,10 +1009,20 @@ function restartPractice() {
   $("#notation")?.scrollTo({ top: 0, behavior: "instant" });
   rememberPractice();
 }
+function revealPracticePosition() {
+  // A deliberate seek takes priority over the brief pause in auto-follow
+  // after a touch. A loop may have clamped the requested beat.
+  if (state.renderer?.paged && state.follow)
+    state.renderer.setBeat(state.beat, { reveal: true });
+}
+function seekPractice(beat) {
+  player.seek(beat);
+  revealPracticePosition();
+}
 function seekMeasure(step) {
   const index = measureIndexAtBeat(state.beat),
     atStart = Math.abs(state.beat - measureStart(index)) < 0.0001;
-  player.seek(
+  seekPractice(
     measureStart(
       step > 0
         ? Math.min(measureCount() - 1, index + 1)
@@ -1095,6 +1101,7 @@ async function togglePlay() {
     toast(e.message || "音频播放失败", true);
   } finally {
     playPending = false;
+    if (player.state === "playing") revealPracticePosition();
     updatePlayback(player.state);
   }
 }
@@ -1246,7 +1253,7 @@ function drawNotation(firstPageMeasure) {
       showFingering: state.showFingering,
       rightEnabled: state.rightEnabled,
       leftEnabled: state.leftEnabled,
-      onSeek: (beat) => player.seek(beat),
+      onSeek: seekPractice,
       // Keep every note at a readable size; a pinch resizes the score.
       overflow: "scroll",
       onPageChange: canPage ? placeHeading : undefined,

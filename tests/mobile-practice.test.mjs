@@ -342,6 +342,17 @@ test("iPad practice fits four systems, turns by 16 measures and keeps a short fi
       host.clientHeight = 540;
       host.clientWidth = 910;
       resize();
+      // Turn the page while the panel is still resizing, before the
+      // debounced engraving pass. The visible paper is already shorter.
+      assert.equal(host.scrollTop, 540);
+      renderer.turnPage(1);
+      assert.equal(
+        host.scrollTop,
+        1080,
+        "use the new paper height immediately",
+      );
+      renderer.turnPage(-1);
+      assert.equal(host.scrollTop, 540);
       await new Promise((resolve) => setTimeout(resolve, 115));
       assert.equal(
         host.scrollTop,

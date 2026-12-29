@@ -339,12 +339,29 @@ function renderSystems(container, score, options, derived) {
       return 0;
     return Math.round(4 / zoom);
   }
+  // Grid tracks follow the live keyboard height immediately. measuredHeight
+  // is intentionally older until the expensive engraving pass runs.
+  function pageHeight() {
+    return container.clientHeight || measuredHeight;
+  }
+  function syncPageHeight() {
+    if (destroyed || !pageSize) return;
+    const height = pageHeight();
+    if (
+      !height ||
+      systemsHost.style.getPropertyValue("--notation-page-height") ===
+        height + "px"
+    )
+      return;
+    systemsHost.style.setProperty("--notation-page-height", height + "px");
+    container.scrollTop = pageIndex * height;
+  }
   function visiblePage() {
     return Math.max(
       0,
       Math.min(
         pageCount - 1,
-        Math.round(container.scrollTop / Math.max(1, measuredHeight)),
+        Math.round(container.scrollTop / Math.max(1, pageHeight())),
       ),
     );
   }
@@ -359,7 +376,8 @@ function renderSystems(container, score, options, derived) {
   function showPage(index, animate = false) {
     const target = Math.max(0, Math.min(pageCount - 1, index));
     paintPage(target);
-    const top = target * measuredHeight;
+    syncPageHeight();
+    const top = target * pageHeight();
     if (target !== pageIndex) {
       pageIndex = target;
       options.onPageChange(target, pageCount);
@@ -2370,21 +2388,7 @@ function renderSystems(container, score, options, derived) {
           clearTimeout(resizeTimer);
           // Resize all four cells together during the piano's opening
           // animation. Re-engrave only after the panel has settled.
-          if (
-            !destroyed &&
-            pageSize &&
-            systemsHost.style.getPropertyValue("--notation-page-height") !==
-              container.clientHeight + "px"
-          ) {
-            const height = container.clientHeight;
-            systemsHost.style.setProperty(
-              "--notation-page-height",
-              height + "px",
-            );
-            // A native scroll snap during rotation otherwise interprets the
-            // old pixel offset against the new (shorter) landscape pages.
-            if (height > 0) container.scrollTop = pageIndex * height;
-          }
+          syncPageHeight();
           if (
             destroyed ||
             (tabletLineCount() * SYSTEMS_PER_PAGE === pageSize &&
@@ -2492,6 +2496,7 @@ function renderSystems(container, score, options, derived) {
     container.addEventListener(type, handler, config);
   return {
     setZoom,
+    syncPageHeight,
     get paged() {
       return !!pageSize;
     },

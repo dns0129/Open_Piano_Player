@@ -41,6 +41,16 @@ export async function checkScorePage(
     (_, i) => first + i,
   );
   const counter = `${(first - 1) / 16 + 1} / ${Math.ceil(total / 16)}`;
+  // A fold can change the paper's height even when the first measure
+  // stays the same. Don't mistake the previous frame for the new layout.
+  if (name.includes("keyboard") || name.includes("focus")) {
+    await page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        ),
+    );
+  }
   // A turn can involve native scroll snapping and deferred SVG engraving.
   await page
     .waitForFunction(
@@ -207,14 +217,50 @@ export async function checkScorePage(
   return { expected: expectedRows, ...result };
 }
 
-export async function seekMiddle(page) {
+async function scrubToMiddle(page, expectedMeasure) {
   await page.locator("#seek").evaluate((t) => {
     t.value = String(Number(t.max) * 0.47);
     t.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await page
-    .locator('#notation .notation-measure.is-current[data-measure="49"]')
+    .locator(
+      `#notation .notation-measure.is-current[data-measure="${expectedMeasure - 1}"]`,
+    )
     .waitFor();
+}
+
+export async function seekMiddle(page) {
+  await scrubToMiddle(page, 50);
+}
+
+async function checkLoopScrub(page, shot, mode) {
+  // The player clamps a seek outside the first four bars to the loop start.
+  // Turn away from page one first to exercise the manual-turn override.
+  const toggle = page.locator(".playback-dock [data-quick-loop]");
+  await toggle.tap();
+  assert.ok(await page.locator("#loop").isChecked());
+  await page.tap('[data-page-step="1"]');
+  await shot(mode + "-loop-turn", false, 17);
+  await scrubToMiddle(page, 1);
+  assert.equal(Number(await page.inputValue("#seek")), 0);
+  await shot(mode + "-loop-return", true, 1);
+  await toggle.tap();
+  assert.ok(!(await page.locator("#loop").isChecked()));
+  // Browsing while paused must not seek. Explicit Play with auto-follow on
+  // should bring the playhead back into view at once.
+  await page.tap('[data-page-step="1"]');
+  await shot(mode + "-browse-paused", false, 17);
+  assert.equal(Number(await page.inputValue("#seek")), 0);
+  await page.tap("#play");
+  await page.locator("#play.playing").waitFor();
+  await page
+    .locator(".score-pagination output")
+    .filter({ hasText: /^1 \/ 7$/ })
+    .waitFor({ timeout: 2200 });
+  await page.tap("#play");
+  await page.locator('#play[aria-label="播放"]').waitFor();
+  await shot(mode + "-resume-play", true, 1);
+  await page.tap("#restart");
 }
 
 export async function scrollToMeasure72(page) {
@@ -600,6 +646,7 @@ export async function checkIPad(page, engine, sample) {
     assert.equal(await page.inputValue("#seek"), paused);
     await page.tap("#restart");
     await checkPageTurns(page, shot, "numbered", windowSize);
+    await checkLoopScrub(page, shot, "numbered");
     await seekMiddle(page);
     await shot("numbered-middle", true, 49);
     await windowSize(834, 1194);
@@ -672,6 +719,7 @@ export async function checkIPad(page, engine, sample) {
     await page.tap("#restart");
     await windowSize(1194, 834);
     await checkPageTurns(page, shot, "staff", windowSize);
+    await checkLoopScrub(page, shot, "staff");
     await seekMiddle(page);
     const seek = await page.inputValue("#seek");
     assert.ok(Number(seek) > 0);
