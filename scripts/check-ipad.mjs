@@ -143,6 +143,8 @@ export async function checkIPad(page, engine, sample) {
     );
     check(!record.errors, "engraving error");
     const b = record.boxes;
+    if (view === "home" && width >= 741 && height >= 1024)
+      check(record.rows >= 12, "tall homepage stopped after five rows");
     if (b["#notation"]) {
       if (view === "numbered")
         check(record.scroll < 2, "score title clipped after rotation");
@@ -209,6 +211,17 @@ export async function checkIPad(page, engine, sample) {
       v.dispatchEvent(new Event("resize"));
     });
     await shot("typing");
+    const emptyVisible = await page
+      .locator(".discussion-empty p")
+      .evaluate((node) => {
+        const box = node.getBoundingClientRect(),
+          scroll = node.closest(".discussion-scroll").getBoundingClientRect();
+        return box.top >= scroll.top && box.bottom <= scroll.bottom;
+      });
+    assert.ok(
+      emptyVisible,
+      "software keyboard hides the empty comment message",
+    );
     const submit = await page
       .locator(".discussion-sheet button[type=submit]")
       .boundingBox();

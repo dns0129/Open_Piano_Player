@@ -176,6 +176,18 @@ body:has(.discussion-sheet[open]) {
   color: var(--text-2);
   align-self: center;
 }
+.discussion-sheet.short-viewport header {
+  padding-block: 8px;
+}
+.discussion-sheet.short-viewport .discussion-empty {
+  padding: 14px 0;
+}
+.discussion-sheet.short-viewport .discussion-empty svg {
+  display: none;
+}
+.discussion-sheet.short-viewport form {
+  padding-top: 8px;
+}
 @media (min-width: 601px) {
   .discussion-sheet {
     /* Center the dialog in the part of the screen above the software keyboard. */

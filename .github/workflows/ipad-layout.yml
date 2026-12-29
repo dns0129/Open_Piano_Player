@@ -8,6 +8,7 @@ on:
       - "lib/**"
       - "*.html"
       - "scripts/check-ipad.mjs"
+      - "scripts/check-ipad-local.mjs"
       - "scripts/check-store-app.mjs"
       - ".github/workflows/ipad-layout.yml"
   pull_request:
@@ -22,6 +23,7 @@ on:
       - "tests/viewport.test.mjs"
       - "tests/practice-layout.test.mjs"
       - "scripts/check-ipad.mjs"
+      - "scripts/check-ipad-local.mjs"
       - ".github/workflows/ipad-layout.yml"
 permissions:
   contents: read
@@ -49,6 +51,22 @@ jobs:
       - name: iPad touch and resize in WebKit
         if: ${{ !cancelled() && hashFiles('dist-hosted/commercial.html') != '' }}
         run: node scripts/check-store-app.mjs --ipad --webkit
+      - name: Check the local edition in an empty profile
+        if: ${{ !cancelled() && hashFiles('dist-hosted/commercial.html') != '' }}
+        run: |
+          npm run build
+          node scripts/check-ipad-local.mjs
+      - name: Keep the tested browser bundles for local preview
+        if: github.event_name == 'push' && success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipad-web-bundles
+          path: |
+            dist/index.html
+            dist/assets
+            dist-hosted/*.html
+            dist-hosted/assets
+          retention-days: 2
       - name: Keep the iPad screenshots and measurements
         if: always()
         uses: actions/upload-artifact@v4

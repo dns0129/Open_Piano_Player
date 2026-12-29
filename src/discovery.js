@@ -19,6 +19,17 @@ import "./discovery.css";
 const featured = PUBLIC_SCORE_IDS[0];
 const modeNames = { numbered: "简谱", staff: "五线谱" };
 const categories = ["推荐", "入门", "进阶", "吉他", "收藏"];
+// Two songs per row on taller iPads. Reserve space for the header, artwork,
+// filters and next-page control and avoid an empty lower third of the page.
+function firstPageSize() {
+  if (
+    window.innerWidth < 741 ||
+    window.innerWidth > 1400 ||
+    window.innerHeight < 1024
+  )
+    return 10;
+  return 2 * Math.min(10, Math.floor((window.innerHeight - 540) / 80));
+}
 const time = (seconds) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 const cover = (item) =>
@@ -39,7 +50,7 @@ export function mountDiscovery(
       ? initial.category
       : "推荐";
   let mode = read("qinban-mode", "numbered") === "staff" ? "staff" : "numbered",
-    limit = initial.limit || 10,
+    limit = Math.max(initial.limit || 0, firstPageSize()),
     requestId = 0;
   const active = () => hosted && location.hash === "#library";
   const $ = (s) => root.querySelector(s);
@@ -319,7 +330,7 @@ export function mountDiscovery(
   let previousHash;
   privateArea?.($("[data-personal]"));
   search.addEventListener("input", () => {
-    limit = 10;
+    limit = firstPageSize();
     paint();
     $(".discover-scroll").scrollTop = 0;
   });
@@ -381,7 +392,7 @@ export function mountDiscovery(
       }
       if ("reset" in d) search.value = "";
       category = d.category || ("favourites" in d ? "收藏" : "推荐");
-      limit = 10;
+      limit = firstPageSize();
       paint();
       if (!d.category) {
         $(".discover-scroll").scrollTop = 0;
@@ -398,6 +409,18 @@ export function mountDiscovery(
     }
   });
   window.addEventListener("hashchange", showPane);
+  window.addEventListener("resize", () => {
+    const count = firstPageSize();
+    // Never remove a row the reader has revealed, or replace a focused link.
+    if (
+      count <= limit ||
+      results.contains(document.activeElement) ||
+      document.querySelector(".discussion-sheet[open]")
+    )
+      return;
+    limit = count;
+    if (items.length && !$(".discover-pane").hidden) paint();
+  });
   window.addEventListener("pagehide", () => preview.pause(true));
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) preview.pause();
