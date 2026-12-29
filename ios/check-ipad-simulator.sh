@@ -50,6 +50,22 @@ import http.server, pathlib, sys
 from functools import partial
 
 class LocalHandler(http.server.SimpleHTTPRequestHandler):
+    # Isolate simulator WebKit startup from the app's first uncached request.
+    # These two tiny responses exist only in this private test server.
+    def do_GET(self):
+        if self.path == "/__webkit.html":
+            kind, body = "text/html", b'<!doctype html><script src="/__webkit.js"></script>'
+        elif self.path == "/__webkit.js":
+            kind, body = "text/javascript", b'document.title = "WebKit ready";'
+        else:
+            return super().do_GET()
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
     def end_headers(self):
         self.send_header("Content-Security-Policy", "default-src 'self' data: blob: 'unsafe-inline'; connect-src 'self'")
         super().end_headers()

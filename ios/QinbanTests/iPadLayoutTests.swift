@@ -60,8 +60,23 @@ final class iPadLayoutTests: XCTestCase {
         XCTAssertEqual(origin.host, "localhost")
         print("iPad \(size) · simulator window \(scene.coordinateSpace.bounds)")
 
+        // WebKit's first network process can spend over 25s fetching simulator
+        // privacy lists. Time the isolated loopback probe separately, without
+        // requesting any app asset or changing the page readiness deadline.
+        let startup = Date()
+        view.load(URLRequest(url: origin.appendingPathComponent("__webkit.html")))
+        while (view.isLoading || view.title != "WebKit ready") && Date().timeIntervalSince(startup) < 90 {
+            try await Task.sleep(nanoseconds: 150_000_000)
+        }
+        print("WebKit startup \(size) \(Date().timeIntervalSince(startup)) seconds")
+        guard !view.isLoading && view.title == "WebKit ready" else {
+            XCTFail("Simulator WebKit could not load the isolated probe at \(size)")
+            return
+        }
+        let started = Date()
         view.load(URLRequest(url: origin))
         try await inspect(view, name: "\(size)-home", required: ".discover-brand, .discover-search, .discover-tools a[href*='view=audio'], .discover-open[data-go='intermediate-beethoven-woo59'], .discover-cover")
+        print("First home inspection \(size) \(Date().timeIntervalSince(started)) seconds")
         // Resource timing alone cannot tell whether WebKit could decode the
         // CSS background. Check the existing images after the first snapshot.
         let decoded = try await view.callAsyncJavaScript("""
@@ -256,13 +271,17 @@ final class iPadLayoutTests: XCTestCase {
         let deadline = Date().addingTimeInterval(25)
         var report = ""
         var metrics: [String: Any] = [:]
+        var settled = false
         while Date() < deadline {
             try await Task.sleep(nanoseconds: 150_000_000)
             if view.isLoading { continue }
             let result = try await view.evaluateJavaScript(script)
             let current = try XCTUnwrap(result as? String)
             metrics = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(current.utf8)) as? [String: Any])
-            if current == report && metrics["ready"] as? Bool == true { break }
+            if current == report && metrics["ready"] as? Bool == true {
+                settled = true
+                break
+            }
             report = current
         }
         print("iPad \(name) \(report)")
@@ -270,7 +289,11 @@ final class iPadLayoutTests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
-        XCTAssertEqual(metrics["ready"] as? Bool, true, "\(name) \(report)")
+        guard settled else {
+            throw NSError(domain: "iPadLayoutTests", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "\(name) did not settle within 25s, loading=\(view.isLoading), progress=\(view.estimatedProgress), last measurement=\(report)"
+            ])
+        }
         let width = Double(view.bounds.width)
         let height = Double(view.bounds.height)
         for key in ["width", "visualWidth"] {
