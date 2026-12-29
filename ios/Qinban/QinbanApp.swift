@@ -82,6 +82,8 @@ struct PracticeProfile: Codable, Equatable {
     var recent: String?
     var positions = [String: Double]()
     var rates = [String: Double]()
+    // Optional so existing offline and account-specific profiles stay decodable.
+    var notation: PracticeStyle?
 }
 
 @MainActor

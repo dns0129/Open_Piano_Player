@@ -53,17 +53,7 @@ struct Transport: View {
             Spacer(minLength: 0)
             Button {
                 interact()
-                if player.loop != nil {
-                    player.loop = nil
-                } else if let score = player.score {
-                    let starts = score.measureStarts
-                    let index = starts.lastIndex { $0 <= player.beat } ?? 0
-                    let first = min(index, max(0, starts.count - 2))
-                    let end = first + 2 < starts.count ? starts[first + 2] : score.durationBeats
-                    let start = starts.isEmpty ? 0 : starts[first]
-                    player.seek(to: start)
-                    player.loop = start...end
-                }
+                player.toggleTwoBarLoop()
             } label: {
                 Label(player.loop == nil ? "循环两小节" : "退出循环", systemImage: "repeat")
                     .frame(minHeight: 46)

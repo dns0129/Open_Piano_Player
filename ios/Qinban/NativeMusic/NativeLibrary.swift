@@ -146,6 +146,7 @@ struct NativePiece: Identifiable, Hashable {
         let score = document.score
         guard document.version == 1, score.id == id, score.tempo > 0, score.durationBeats > 0,
               score.timeSignature.count == 2, score.timeSignature.allSatisfy({ $0 > 0 }),
+              (-7...7).contains(score.keySignature), score.hasValidMeasures,
               !score.notes.isEmpty, score.notes.allSatisfy({
                   (21...108).contains($0.midi) && $0.beat >= 0 && $0.duration > 0 &&
                   $0.beat + $0.duration <= score.durationBeats + 0.000001
@@ -162,8 +163,21 @@ struct NativeScore: Decodable {
     }
 
     struct Measure: Decodable {
-        let measure: Int
+        let measure: Int?
         let beat, duration: Double
+        let timeSignature: [Int]?
+        let keySignature: Int?
+    }
+
+    struct Source: Decodable {
+        let kind: String
+    }
+
+    struct Rest: Decodable {
+        let beat, duration: Double
+        let staff: Int
+        let provenance: String?
+        let rhythm: NativeNote.Rhythm?
     }
 
     let id, title, composer: String
@@ -173,6 +187,21 @@ struct NativeScore: Decodable {
     let keySignature: Int
     let measureMap: [Measure]?
     let tempoMap: [Tempo]?
+    let source: Source?
+    let rests: [Rest]?
+
+    fileprivate var hasValidMeasures: Bool {
+        guard let measureMap, !measureMap.isEmpty else { return true }
+        var end = 0.0
+        for bar in measureMap {
+            let meter = bar.timeSignature ?? timeSignature
+            guard meter.count == 2, meter.allSatisfy({ $0 > 0 }),
+                  (-7...7).contains(bar.keySignature ?? keySignature),
+                  abs(bar.beat - end) < 0.00001, bar.duration > 0 else { return false }
+            end = bar.beat + bar.duration
+        }
+        return abs(end - durationBeats) < 0.00001
+    }
 
     // Keep the keyboard fixed while playing so the same finger always triggers the same note.
     var startingOctave: Int {
@@ -187,8 +216,32 @@ struct NativeScore: Decodable {
 }
 
 struct NativeNote: Decodable, Identifiable {
+    struct Pitch: Decodable {
+        let step: String
+        let octave, alter: Int
+    }
+
+    struct Rhythm: Decodable {
+        struct Tuplet: Decodable {
+            let actual, normal: Int
+            let group: String?
+        }
+
+        let type: String
+        let dots: Int
+        let tuplets: [Tuplet]?
+    }
+
     let id, hand: String
     let midi: Int
     let beat, duration: Double
     let velocity: Double?
+    let staff: Int?
+    let pitch: Pitch?
+    let rhythm: Rhythm?
+    let accidental, tieTo: String?
+
+    var staffIndex: Int {
+        (staff ?? (hand == "left" ? 2 : 1)) == 2 ? 1 : 0
+    }
 }

@@ -45,7 +45,8 @@ stop_recording() {
 trap stop_recording EXIT
 status=0
 bundle="$PWD/DerivedData/FirstUse.xcresult"
-xcodebuild "${args[@]}" -scheme Qinban-FirstUse -resultBundlePath "$bundle" test-without-building 2>&1 | tee "$out/flow.log" || status=1
+xcodebuild "${args[@]}" -scheme Qinban-FirstUse -resultBundlePath "$bundle" \
+  -only-testing:QinbanUITests/FirstUseTests test-without-building 2>&1 | tee "$out/flow.log" || status=1
 stop_recording
 trap - EXIT
 xcrun xcresulttool export attachments --path "$bundle" --output-path "$out/shots" || status=1

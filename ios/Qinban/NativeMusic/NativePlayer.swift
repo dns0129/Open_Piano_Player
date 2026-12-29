@@ -120,6 +120,18 @@ final class NativePlayer: ObservableObject {
         beat = loop?.lowerBound ?? 0
     }
 
+    func toggleTwoBarLoop() {
+        if loop != nil { loop = nil; return }
+        guard let score else { return }
+        let starts = score.measureStarts
+        guard !starts.isEmpty else { return }
+        let index = starts.lastIndex { $0 <= beat } ?? 0
+        let first = min(index, max(0, starts.count - 2))
+        let end = first + 2 < starts.count ? starts[first + 2] : score.durationBeats
+        beat = starts[first]
+        loop = starts[first]...end
+    }
+
     func seek(to beat: Double) {
         guard let score, beat.isFinite else { return }
         self.beat = min(score.durationBeats, max(0, beat))

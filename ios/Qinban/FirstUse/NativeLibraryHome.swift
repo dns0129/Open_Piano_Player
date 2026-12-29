@@ -58,7 +58,7 @@ struct NativeLibraryHome: View {
         .foregroundStyle(LakeColor.ink)
         .background(LakeColor.paper.ignoresSafeArea())
         .fullScreenCover(item: $playing) { piece in
-            NativePractice(piece: piece, player: journey.player)
+            NativePractice(piece: piece, player: journey.player, style: journey.profile.notation ?? .numbered)
         }
         .sheet(isPresented: $about) {
             NativeCredits()
@@ -182,79 +182,6 @@ struct NativeLibraryHome: View {
     }
 }
 
-private struct NativePractice: View {
-    let piece: NativePiece
-    @ObservedObject var player: NativePlayer
-    @EnvironmentObject private var journey: FirstJourney
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var phase
-    @State private var pitchRange = 48...72
-
-    var body: some View {
-        GeometryReader { box in
-            VStack(spacing: 0) {
-                HStack {
-                    Button { dismiss() } label: {
-                        Image(systemName: "chevron.down").frame(width: 44, height: 44)
-                    }.accessibilityLabel("返回曲库").accessibilityIdentifier("practice.close")
-                    Spacer()
-                    Text(piece.title).font(.song(23)).lineLimit(2)
-                    Spacer()
-                    Button { player.stop() } label: {
-                        Image(systemName: "backward.end.fill").frame(width: 44, height: 44)
-                    }.accessibilityLabel("回到开头")
-                }.padding(.vertical, 7)
-                if let score = player.score {
-                    ScrollView(showsIndicators: false) {
-                        VStack(spacing: 20) {
-                            HStack {
-                                Text("钢琴卷帘谱").font(.subheadline.weight(.medium))
-                                Spacer()
-                                Text("左手").foregroundStyle(.mint)
-                                Text("右手").foregroundStyle(LakeColor.gold)
-                            }.font(.subheadline)
-                            BeatRoll(player: player, score: score, range: pitchRange)
-                                .frame(height: max(165, box.size.height * 0.43))
-                            PlayableKeys(player: player, interact: {})
-                                .frame(height: max(96, min(box.size.height * 0.15, 190)))
-                            if let message = player.error {
-                                Text(message).foregroundStyle(LakeColor.gold)
-                            }
-                        }
-                    }
-                    .onAppear {
-                        let pitches = score.notes.map(\.midi)
-                        pitchRange = (pitches.min() ?? 48)...(pitches.max() ?? 72)
-                    }
-                    HStack {
-                        Text("第 \((score.measureStarts.lastIndex { $0 <= player.beat } ?? 0) + 1) 小节")
-                        Spacer()
-                        Text("\(Int((player.speed * piece.tempo).rounded())) BPM")
-                    }.font(.subheadline.monospacedDigit()).padding(.top, 8)
-                    Slider(value: Binding(get: { player.beat }, set: { value in
-                        if let loop = player.loop, !loop.contains(value) { player.loop = nil }
-                        player.seek(to: value)
-                    }), in: 0...score.durationBeats)
-                    .accessibilityLabel("播放进度")
-                    Transport(player: player, interact: {}).frame(maxWidth: 505).padding(.bottom, 10)
-                }
-            }
-            .padding(.horizontal, box.size.width > 740 ? 50 : 22)
-        }
-        .foregroundStyle(LakeColor.pearl).tint(LakeColor.gold)
-        .background(LakeColor.night.ignoresSafeArea())
-        .preferredColorScheme(.dark)
-        .onChange(of: phase) { value in if value != .active { store() } }
-        .onDisappear { player.pause(); store() }
-    }
-
-    private func store() {
-        journey.profile.positions[piece.id] = player.beat == player.score?.durationBeats ? 0 : player.beat
-        journey.profile.rates[piece.id] = player.speed
-        journey.persist()
-    }
-}
-
 private struct NativeCredits: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
@@ -268,6 +195,14 @@ private struct NativeCredits: View {
                             NavigationLink(name == "LICENSE" ? "钢琴采样许可" : "钢琴采样来源") {
                                 ScrollView { Text(text).padding().textSelection(.enabled) }
                             }
+                        }
+                    }
+                }
+                if let url = Bundle.main.url(forResource: "QinbanSymbols-OFL", withExtension: "txt"),
+                   let license = try? String(contentsOf: url, encoding: .utf8) {
+                    Section("乐谱字体") {
+                        NavigationLink("Qinban Symbols · 字体许可") {
+                            ScrollView { Text(license).padding().textSelection(.enabled) }
                         }
                     }
                 }

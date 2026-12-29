@@ -34,6 +34,8 @@ targets:
           - Assets.xcassets
       - path: build/SelectedMusic
         buildPhase: resources
+      - path: MusicGlyphs
+        buildPhase: resources
       - path: ../public/images/score-covers.webp
         buildPhase: resources
       - path: ../public/audio/piano
@@ -112,6 +114,17 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.qinban.uitests
         TEST_TARGET_NAME: Qinban
 schemes:
+  Qinban-Reader:
+    build:
+      targets:
+        Qinban: all
+        QinbanTests: [test]
+        QinbanUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - QinbanTests
+        - QinbanUITests
   QinbanHosted:
     build:
       targets:

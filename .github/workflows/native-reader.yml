@@ -1,0 +1,61 @@
+name: Native score reader
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: Simulator family
+        type: choice
+        options: [both, iPad, iPhone]
+        default: both
+  push:
+    branches: ["codex/swift-score-**"]
+    paths: ["ios/**", ".github/workflows/native-reader.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: native-reader-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  read:
+    runs-on: macos-latest
+    timeout-minutes: 48
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install the verified XcodeGen binary
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip" | shasum -a 256 -c -
+          ditto -x -k xcodegen.zip .
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Build the native app and tests once
+        id: build
+        run: bash ios/test-reader.sh build
+      - name: Inspect iPad notation and exercise the native reader
+        if: inputs.device != 'iPhone'
+        timeout-minutes: 20
+        run: bash ios/test-reader.sh iPad
+      - name: Check iPhone rotation with the same build
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.device != 'iPad' }}
+        timeout-minutes: 15
+        run: bash ios/test-reader.sh iPhone
+      - name: Retain measurements and screenshots
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-scores
+          path: |
+            ${{ runner.temp }}/reader/build.log
+            ${{ runner.temp }}/reader/*/run.log
+            ${{ runner.temp }}/reader/*/screens/
+          retention-days: 5
+      - name: Retain the simulator build
+        if: success()
+        uses: actions/upload-artifact@v6
+        with:
+          name: Qinban-Simulator
+          path: ${{ runner.temp }}/reader/Qinban-Simulator.zip
+          compression-level: 0
+          retention-days: 5
