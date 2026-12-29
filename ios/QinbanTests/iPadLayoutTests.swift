@@ -62,6 +62,41 @@ final class iPadLayoutTests: XCTestCase {
 
         view.load(URLRequest(url: origin))
         try await inspect(view, name: "\(size)-home", required: ".discover-brand, .discover-search, .discover-tools a[href*='view=audio'], .discover-open[data-go='intermediate-beethoven-woo59'], .discover-cover")
+        // Resource timing alone cannot tell whether WebKit could decode the
+        // CSS background. Check the existing images after the first snapshot.
+        let decoded = try await view.callAsyncJavaScript("""
+            const resources = performance.getEntriesByType('resource');
+            const images = await Promise.all(['lake-piano.webp', 'score-covers.webp'].map(async file => {
+              const src = resources.find(entry => entry.name.endsWith('/' + file))?.name;
+              if (!src || new URL(src).origin !== location.origin) return false;
+              const img = new Image();
+              img.src = src;
+              await img.decode();
+              return img.naturalWidth > 0 && img.naturalHeight > 0;
+            }));
+            return images.every(Boolean);
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(decoded as? Bool, true, "\(size) home artwork")
+        if size == "500x834" {
+            // Resize the same landscape web view. An offscreen link can still
+            // pass a DOM click, so check the real hit target above navigation.
+            for (width, height) in [(700, 500), (600, 540), (500, 834)] {
+                let label = "\(width)x\(height)"
+                view.frame = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
+                try await inspect(view, name: "\(label)-resize", required: ".discover-brand, .discover-row, .discover-open, .discover-nav")
+                let reachable = try await view.evaluateJavaScript("""
+                    (() => {
+                      const song = document.querySelector('.discover-open');
+                      const row = song.closest('.discover-row').getBoundingClientRect();
+                      const link = song.getBoundingClientRect();
+                      const nav = document.querySelector('.discover-nav').getBoundingClientRect();
+                      const hit = document.elementFromPoint(link.x + link.width / 2, link.y + link.height / 2);
+                      return row.bottom <= nav.top + 1 && song.contains(hit);
+                    })()
+                    """)
+                XCTAssertEqual(reachable as? Bool, true, "\(label) first song")
+            }
+        }
         let audio = try await view.evaluateJavaScript("document.querySelector('.discover-tools a[href*=\"view=audio\"]').href")
         let audioURL = try XCTUnwrap(URL(string: try XCTUnwrap(audio as? String)))
         XCTAssertEqual(audioURL.host, origin.host)
@@ -148,7 +183,8 @@ final class iPadLayoutTests: XCTestCase {
                 const box = row.getBoundingClientRect();
                 return box.bottom > paper.top + 1 && box.top < paper.bottom - 1;
               }) : [];
-              const ready = document.readyState === 'complete' && document.fonts.status === 'loaded' && artLoaded
+              const ready = innerWidth === \(Int(view.bounds.width)) && innerHeight === \(Int(view.bounds.height))
+                && document.readyState === 'complete' && document.fonts.status === 'loaded' && artLoaded
                 && (!items.includes('#seek') || (!!paper && !!bounds[0] && bounds[0][1] >= paper.top - 1
                   && bounds[0][1] + bounds[0][3] <= paper.bottom + 1))
                 && bounds.every(rect => rect && rect[2] > 0 && rect[3] > 0)
