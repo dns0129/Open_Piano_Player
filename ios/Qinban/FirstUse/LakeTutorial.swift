@@ -16,6 +16,7 @@ struct LakeTutorial: View {
     @Environment(\.dynamicTypeSize) private var type
     @State private var page = 0
     @State private var pan: CGFloat = 0
+    @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.52, dampingFraction: 0.87))) private var sweep: CGFloat = 0
     @State private var paused = false
     @State private var fraction = 0.0
     @State private var text = ""
@@ -35,11 +36,17 @@ struct LakeTutorial: View {
             let inset = box.safeAreaInsets
             ZStack(alignment: .topLeading) {
                 LakeColor.night.ignoresSafeArea()
-                LakeScene(kind: .journey, progress: reduced ? 0.5 : pan, wide: wide)
+                LakeScene(kind: .journey, progress: reduced ? 0.5 : pan + sweep, wide: wide)
                     .frame(width: artW + inset.leading + (wide ? 0 : inset.trailing),
                            height: artH + inset.top + (wide ? inset.bottom : 0))
                     .offset(x: -inset.leading, y: -inset.top)
-                if wide { QinbanMark(size: 38).padding(34) }
+                // On iPad the illustration occupies most of the screen. It is a
+                // swipe surface too, with the same direction and end stops as the pager.
+                Color.clear.frame(width: artW, height: artH)
+                    .contentShape(Rectangle())
+                    .gesture(artGesture(width: artW))
+                    .accessibilityHidden(true)
+                if wide { QinbanMark(size: 38).padding(34).allowsHitTesting(false) }
                 VStack(spacing: 0) {
                     header.padding(.top, wide ? 20 : 8)
                     Spacer(minLength: 0)
@@ -83,6 +90,21 @@ struct LakeTutorial: View {
         }
         .onChange(of: editing) { if $0 { paused = true } }
         .onDisappear { journey.player.pause() }
+    }
+
+    private func artGesture(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 10)
+            .updating($sweep) { drag, state, _ in
+                guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
+                state = min(0.5, max(-0.5, -drag.translation.width / max(1, width) * 0.5))
+            }
+            .onChanged { _ in paused = true }
+            .onEnded { drag in
+                let distance = drag.predictedEndTranslation.width
+                guard abs(distance) > min(90, width * 0.18),
+                      abs(drag.translation.width) > abs(drag.translation.height) else { return }
+                go(min(2, max(0, page + (distance < 0 ? 1 : -1))))
+            }
     }
 
     private var header: some View {
