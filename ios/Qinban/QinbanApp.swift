@@ -216,8 +216,8 @@ final class FirstJourney: ObservableObject {
             guard !Task.isCancelled, step == .library, activeProfile == profileURL else { return false }
             player.load(score)
             player.speed = preview ? 1 : profile.rates[piece.id] ?? 1
-            chosen = piece
             if !preview {
+                chosen = piece
                 player.seek(to: profile.positions[piece.id] ?? 0)
                 profile.recent = piece.id
                 persist()
@@ -257,6 +257,7 @@ final class FirstJourney: ObservableObject {
 
     func tutorial() {
         query = ""
+        if player.score?.id != chosen?.id { choose(chosen) }
         player.loop = nil
         player.speed = 1
         player.stop()
@@ -265,8 +266,10 @@ final class FirstJourney: ObservableObject {
 
     func finishTutorial() {
         player.pause()
+        if !profile.finished, let id = chosen?.id, profile.rates[id] == nil {
+            profile.rates[id] = player.speed
+        }
         profile.finished = true
-        if let id = chosen?.id { profile.rates[id] = player.speed }
         persist()
         step = .library
     }

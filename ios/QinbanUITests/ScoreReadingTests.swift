@@ -37,7 +37,8 @@ final class ScoreReadingTests: XCTestCase {
         let skip = element("tour.skip")
         let search = element("library.query")
         waitUntil("Expected the tutorial or the library") { skip.exists || search.exists }
-        if skip.exists { tap("tour.skip") }
+        let firstRun = skip.exists
+        if firstRun { tap("tour.skip") }
         XCTAssertTrue(search.waitForExistence(timeout: 8))
         capture("reader-00-library")
         tap("library.query")
@@ -50,6 +51,10 @@ final class ScoreReadingTests: XCTestCase {
         waitUntil("Expected a paused preview") { preview.label == "继续试听" }
         capture("reader-00-preview")
         tap("piece.intermediate-beethoven-woo59")
+        let numbers = element("practice.numbered")
+        XCTAssertTrue(numbers.waitForExistence(timeout: 8))
+        if firstRun { checkMode("numbered") }
+        else if !numbers.isSelected { tap("practice.numbered") }
         XCTAssertTrue(element("practice.page").waitForExistence(timeout: 8))
         XCTAssertEqual(app.webViews.count, 0)
         // The offline profile may remember a position from a previous run.

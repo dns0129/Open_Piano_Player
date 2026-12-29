@@ -160,6 +160,18 @@ final class EngravedPageTests: XCTestCase {
         XCTAssertEqual(journey.profile.recent, target.id)
         XCTAssertEqual(journey.libraryFeature, target)
         XCTAssertFalse(journey.player.isPlaying)
+        journey.profile.rates[other.id] = 0.75
+        let beforeReplay = journey.profile
+        let listening = await journey.prepareLibraryPiece(other, preview: true)
+        XCTAssertTrue(listening)
+        XCTAssertEqual(journey.chosen, target)
+        journey.tutorial()
+        XCTAssertEqual(journey.player.score?.id, target.id)
+        journey.finishTutorial()
+        XCTAssertEqual(journey.profile, beforeReplay)
+        let reopened = await journey.prepareLibraryPiece(other, preview: false)
+        XCTAssertTrue(reopened)
+        XCTAssertEqual(journey.player.speed, 0.75)
     }
 
     /// Put the real reader inside a narrower window, including both toolbars.
