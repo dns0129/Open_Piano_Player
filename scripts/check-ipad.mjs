@@ -14,6 +14,9 @@ const sizes = [
   [820, 1080],
   [1133, 660],
   [744, 580],
+  [700, 500],
+  [960, 640],
+  [981, 720],
   [507, 768],
   [375, 768],
 ];
@@ -142,7 +145,7 @@ export async function checkIPad(page, engine, sample) {
     if (b["#notation"]) {
       if (view === "numbered")
         check(record.scroll < 2, "score title clipped after rotation");
-      if (view === "staff") {
+      if (["staff", "selection", "playing"].includes(view)) {
         const current = b[".notation-measure.is-current"];
         const paper = b["#notation"];
         check(
@@ -237,6 +240,15 @@ export async function checkIPad(page, engine, sample) {
     await page.tap('.practice-layout-bar [data-layout="sidebar"]');
     await visible("#tempo-number");
     await shot("settings");
+    const beforeKeys = await page.inputValue("#seek");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("PageDown");
+    await page.waitForTimeout(100);
+    assert.equal(await page.inputValue("#seek"), beforeKeys);
+    assert.equal(
+      await page.locator("#notation").evaluate((el) => el.scrollTop),
+      0,
+    );
     await page.keyboard.press("Escape");
     for (const [w, h] of [
       [834, 1194],
@@ -255,6 +267,37 @@ export async function checkIPad(page, engine, sample) {
     await visible(".piano-key");
     await shot("keyboard");
     await page.tap('.practice-layout-bar [data-layout="keyboard"]');
+    // Tap a measure visible near the foot of the first page. No scroll event
+    // occurs before resizing, but the reader now cares about that measure.
+    await windowSize(1194, 834);
+    await page
+      .locator('#notation [data-measure="8"] .notation-hit')
+      .first()
+      .tap();
+    await visible('#notation .notation-measure.is-current[data-measure="8"]');
+    await shot("selection");
+    await windowSize(507, 768);
+    await shot("selection");
+    await windowSize(1194, 834);
+    await page.tap("#play");
+    await visible("#play.playing");
+    await page.waitForFunction(
+      () => Number(document.querySelector("#seek").value) > 0,
+    );
+    const started = Number(await page.inputValue("#seek"));
+    await windowSize(834, 1194);
+    await page.waitForFunction(
+      (n) => Number(document.querySelector("#seek").value) > n,
+      started,
+    );
+    await shot("playing");
+    await windowSize(1194, 834);
+    assert.ok(await page.locator("#play.playing").isVisible());
+    await page.tap("#play");
+    await visible('#play[aria-label="播放"]');
+    const paused = await page.inputValue("#seek");
+    await page.waitForTimeout(180);
+    assert.equal(await page.inputValue("#seek"), paused);
     await page.tap('.notation-switch [data-mode="staff"]');
     await visible("#notation [data-mode=staff] svg");
     await page.locator("#seek").evaluate((t) => {

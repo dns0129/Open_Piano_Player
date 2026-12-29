@@ -1564,6 +1564,9 @@ function download(content, name, type) {
 }
 document.addEventListener("keydown", (e) => {
   if (state.opening || $(".discussion-sheet[open]")) return;
+  // A pedal or arrow key should not turn pages under the settings dialog.
+  // Its own key handler manages Escape and focus traversal.
+  if ($('#practice-sidebar[aria-modal="true"]') && !$(".modal")) return;
   if (isLibraryLoading()) {
     if (!e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault();
     return;
