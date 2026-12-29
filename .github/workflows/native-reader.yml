@@ -7,8 +7,13 @@ on:
         type: choice
         options: [both, iPad, iPhone]
         default: both
+      suite:
+        description: Native feature under test
+        type: choice
+        options: [reader, recordings]
+        default: reader
   push:
-    branches: ["codex/swift-score-**"]
+    branches: ["codex/swift-score-**", "codex/recording-desk-**"]
     paths: ["ios/**", ".github/workflows/native-reader.yml"]
 permissions:
   contents: read
@@ -19,6 +24,8 @@ jobs:
   read:
     runs-on: macos-latest
     timeout-minutes: 52
+    env:
+      QINBAN_SUITE: ${{ inputs.suite || (startsWith(github.ref_name, 'codex/recording-desk-') && 'recordings') || 'reader' }}
     steps:
       - uses: actions/checkout@v5
         with:

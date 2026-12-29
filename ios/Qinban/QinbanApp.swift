@@ -98,6 +98,7 @@ final class FirstJourney: ObservableObject {
     @Published var chosen: NativePiece?
     @Published var loadError: String?
     @Published var query = ""
+    @Published private(set) var recordingSpace: RecordingSpace?
     let player = NativePlayer()
 
     private var profileURL: URL?
@@ -172,6 +173,10 @@ final class FirstJourney: ObservableObject {
             key = host + "-" + id.uuidString
         }
         notice = nil
+        recordingSpace?.revoke()
+        let recordingFolder = storage?.resolvingSymlinksInPath()
+            .appendingPathComponent("recordings-" + key, isDirectory: true)
+        recordingSpace = RecordingSpace(folder: recordingFolder, guest: offline)
         profileURL = storage?.appendingPathComponent("practice-" + key + ".json")
         profile = PracticeProfile()
         if let url = profileURL, let data = try? Data(contentsOf: url),
@@ -293,12 +298,14 @@ final class FirstJourney: ObservableObject {
             exit()
             notice = "登录已过期，请重新登录。"
         } catch {
-            // Only bundled public music is available in this release.
-            // A network failure is not proof of revocation.
+            // A network failure is not proof of revocation. Transcribed files
+            // live in this device's profile and never require a remote fetch.
         }
     }
 
     func exit() {
+        recordingSpace?.revoke()
+        recordingSpace = nil
         player.stop()
         query = ""
         chosen = nil

@@ -36,6 +36,13 @@ targets:
         buildPhase: resources
       - path: MusicGlyphs
         buildPhase: resources
+      - path: Transcription/nmp.mlpackage
+        type: file
+        buildPhase: sources
+      - path: Transcription/BasicPitch-Apache-2.0.txt
+        buildPhase: resources
+      - path: Transcription/PracticeChord.m4a
+        buildPhase: resources
       - path: ../public/images/score-covers.webp
         buildPhase: resources
       - path: ../public/audio/piano

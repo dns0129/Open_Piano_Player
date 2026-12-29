@@ -14,6 +14,7 @@ struct NativeLibraryHome: View {
     @State private var preview: NativePiece?
     @State private var listening = false
     @State private var about = false
+    @State private var recording: RecordingSpace?
     @FocusState private var editing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
 
@@ -97,6 +98,9 @@ struct NativeLibraryHome: View {
         .fullScreenCover(item: $playing) { piece in
             NativePractice(piece: piece, player: journey.player, style: journey.profile.notation ?? .numbered)
         }
+        .fullScreenCover(item: $recording, onDismiss: { journey.recordingSpace?.close() }) { profile in
+            RecordingStudio(space: profile, style: journey.profile.notation ?? .numbered)
+        }
         .sheet(isPresented: $about) {
             NativeCredits()
         }
@@ -127,9 +131,26 @@ struct NativeLibraryHome: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            Label("琴伴", systemImage: "pianokeys").font(.song(28))
-            Spacer()
+        HStack(spacing: 5) {
+            Label("琴伴", systemImage: "pianokeys").font(.song(28)).lineLimit(1).minimumScaleFactor(0.74)
+            Spacer(minLength: 0)
+            if let profile = journey.recordingSpace {
+                Button {
+                    editing = false
+                    closePreview()
+                    journey.player.pause()
+                    recording = profile
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "waveform")
+                        Text("音频转谱").lineLimit(1).minimumScaleFactor(0.82)
+                    }.font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 10).frame(minHeight: 34)
+                        .background(LakeColor.pine.opacity(0.09), in: Capsule())
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("library.transcribe")
+            }
             Button { closePreview(); journey.tutorial() } label: {
                 Image(systemName: "questionmark.circle").frame(width: 44, height: 44)
             }

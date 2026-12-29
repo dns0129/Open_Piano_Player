@@ -3,6 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 phase="${1:-all}"
+suite="${QINBAN_SUITE:-reader}"
+[[ "$suite" == reader || "$suite" == recordings ]] || exit 2
 out="${RUNNER_TEMP:-$PWD/build}/reader"
 mkdir -p "$out"
 export NSUnbufferedIO=YES
@@ -16,10 +18,13 @@ if [[ "$phase" == build || "$phase" == all ]]; then
   product=DerivedData/Build/Products/Debug-iphonesimulator/Qinban.app
   test -s "$product/QinbanSymbols.ttf"
   test -s "$product/QinbanSymbols-OFL.txt"
+  test -d "$product/nmp.mlmodelc"
+  test -s "$product/BasicPitch-Apache-2.0.txt"
+  test -s "$product/PracticeChord.m4a"
   if find "$product" \( -iname '*.js' -o -iname '*.html' \) | grep .; then
     echo "Unexpected web resources in the native reader" >&2; exit 1
   fi
-  echo "Compiled native reader and tests. Font and attribution are present."
+  echo "Compiled native reader and tests. Font, model and attributions are present. Suite $suite."
   if [[ -n "${RUNNER_TEMP:-}" ]]; then
     ditto -c -k --keepParent "$product" "$out/Qinban-Simulator.zip"
   fi
@@ -37,8 +42,15 @@ items.sort(key=lambda d: ("Pro 11" in d["name"], d["name"] in ["iPhone 16","iPho
 if not items: raise SystemExit(f"No {kind} simulator available")
 print(items[0]["name"],file=sys.stderr)
 print(items[0]["udid"])' "$family")
+  local expected='ScoreReadingTests testReader'
   local test_args=(-only-testing:QinbanUITests/ScoreReadingTests/testReader)
-  if [[ "$family" == iPad ]]; then
+  if [[ "$suite" == recordings ]]; then
+    expected='RecordingStudioTests testRecordings'
+    test_args=(-only-testing:QinbanUITests/RecordingStudioTests/testRecordings)
+    if [[ "$family" == iPad ]]; then
+      test_args+=(-only-testing:QinbanTests/RecordingShelfTests -only-testing:QinbanTests/RecordingTests)
+    fi
+  elif [[ "$family" == iPad ]]; then
     test_args+=(-only-testing:QinbanTests/PracticeNotationTests -only-testing:QinbanTests/EngravedPageTests)
   fi
   mkdir -p "$out/$family"
@@ -50,7 +62,7 @@ print(items[0]["udid"])' "$family")
     xcrun xcresulttool export attachments --path "$bundle" --output-path "$out/$family/screens" || status=1
   fi
   if [[ "$status" == 0 ]]; then
-    grep -q 'ScoreReadingTests testReader.*passed' "$out/$family/run.log" || status=1
+    grep -q "$expected.*passed" "$out/$family/run.log" || status=1
   fi
   if [[ "$status" != 0 && -n "${RUNNER_TEMP:-}" ]]; then
     xcrun simctl io "$device" screenshot "$out/$family/last-state.png" || true

@@ -115,9 +115,29 @@ final class NativePlayer: ObservableObject {
         piano.silence()
     }
 
+    /// A/B listening needs the live transport time, even between UI updates.
+    func pauseForComparison() {
+        if isPlaying, !preparingAudio, loop == nil, let score, let timeline {
+            let elapsed = startTime.duration(to: .now) / .seconds(1)
+            beat = min(score.durationBeats, timeline.beat(at: startSecond + elapsed * speed))
+        }
+        pause()
+    }
+
     func stop() {
         pause()
         beat = loop?.lowerBound ?? 0
+    }
+
+    func unload() {
+        pause()
+        score = nil
+        loop = nil
+        notes = []
+        beat = 0
+        timeline = nil
+        error = nil
+        preparingAudio = false
     }
 
     func toggleTwoBarLoop() {
