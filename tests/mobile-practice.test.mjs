@@ -218,6 +218,12 @@ test("dense iPad rows tighten gaps without dropping accidentals, dots or note ta
             .split(" ")[2],
         );
       const first = layout();
+      assert.equal(
+        host
+          .querySelector(".tall-digits .notation-pitch")
+          .getAttribute("font-size"),
+        "33",
+      );
       assert.ok(
         first < 1728,
         "the row uses less width than 64 normally spaced digits",
@@ -227,6 +233,7 @@ test("dense iPad rows tighten gaps without dropping accidentals, dots or note ta
       assert.equal(notes(), 64);
       renderer.setZoom(1.15);
       assert.ok(!renderer.paged);
+      assert.equal(host.querySelector(".tall-digits"), null);
       renderer.setZoom(1);
       assert.equal(layout(), first);
       assert.equal(notes(), 64);
@@ -476,6 +483,52 @@ test("staff layout keeps dense notes and fingerings inside the bar and partition
             "the playhead and note belong to the same target",
           );
         }
+      }
+    } finally {
+      renderer.destroy();
+    }
+  });
+});
+
+test("iPad reserves tall music-font metrics once and uses the available staff width", async () => {
+  await withDOM(900, async (host) => {
+    Object.assign(window, { innerWidth: 1194, innerHeight: 834 });
+    Object.defineProperty(host, "clientHeight", { value: 740 });
+    Object.defineProperty(window.HTMLElement.prototype, "clientHeight", {
+      get() {
+        return this.classList.contains("notation-system") ? 180 : 0;
+      },
+    });
+    let measured = 0;
+    window.SVGElement.prototype.getBBox = function () {
+      if (this.localName === "text" && this.textContent === "\uE050") {
+        measured++;
+        return { x: 0, y: -80, width: 24, height: 160 };
+      }
+      return { x: 0, y: -42, width: 900, height: 307 };
+    };
+    const score = sixteenths(16);
+    score.notes = score.notes.filter((_, i) => i % 16 === 0);
+    const renderer = renderNotation(host, score, {
+      mode: "staff",
+      overflow: "scroll",
+      autoScroll: false,
+      onPageChange() {},
+    });
+    try {
+      const svgs = [...host.querySelectorAll(".notation-page svg")];
+      assert.equal(svgs.length, 4);
+      assert.equal(measured, 1);
+      for (const svg of svgs) {
+        const [, top, width, height] = svg
+          .getAttribute("viewBox")
+          .split(" ")
+          .map(Number);
+        assert.ok(top <= -42 && top + height >= 265);
+        assert.ok(
+          (width / height) * 180 >= 900 * 0.97,
+          "the clef must not shrink the line into the middle of the page",
+        );
       }
     } finally {
       renderer.destroy();

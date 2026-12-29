@@ -968,9 +968,45 @@ function renderSystems(container, score, options, derived) {
         .draw();
     }
   }
+  function fitStaffToPage(system) {
+    const slotHeight = system.host.clientHeight;
+    if (!slotHeight) return;
+    if (derived.musicFontPadding === undefined) {
+      // Some WebKit versions include Bravura's entire font ascent and
+      // descent in text bounds. Measure the 30pt clef in the actual engine.
+      const probe = svgElement("svg", { "aria-hidden": true });
+      const clef = svgElement(
+        "text",
+        { "font-family": "Bravura", "font-size": "30pt" },
+        "\uE050",
+      );
+      probe.append(clef);
+      system.host.append(probe);
+      try {
+        // 30pt = 40 CSS px, with 90% ascent and descent in our font face.
+        const normal = 40 * 1.8;
+        derived.musicFontPadding = Math.max(
+          0,
+          (clef.getBBox?.().height ?? normal) - normal,
+        );
+      } finally {
+        probe.remove();
+      }
+    }
+    if (!derived.musicFontPadding) return;
+    const width =
+      (system.viewWidth *
+        (system.dimensions.height + derived.musicFontPadding)) /
+      slotHeight;
+    const count = pageSize / SYSTEMS_PER_PAGE;
+    const prefix = system.bars[0].prefix + 32;
+    const required = prefix + ((width - prefix) * system.bars.length) / count;
+    if (required > system.width) spaceSystem(system, required, 16);
+  }
   function drawStaff(system) {
     const { Renderer, Stave, Barline, Formatter, StaveConnector } = staff;
     const { topY, bottomY, height } = system.dimensions;
+    if (pageSize) fitStaffToPage(system);
     const renderer = new Renderer(system.host, Renderer.Backends.SVG);
     const context = renderer.getContext();
     // SVGContext.resize also writes absolute dimensions onto the host and
@@ -1354,6 +1390,11 @@ function renderSystems(container, score, options, derived) {
   }
   function drawNumbered(system) {
     const { rows, baselines, height } = system.dimensions;
+    const rise = system.tallDigits ? 8 : 0;
+    // Keep the same 16-unit column and use a taller numeral on fast runs.
+    const digitStyle = system.tallDigits
+      ? { "font-size": 33, textLength: 16, lengthAdjust: "spacingAndGlyphs" }
+      : { "font-size": 25 };
     const svg = svgElement("svg", {
       viewBox: `0 0 ${system.width} ${height}`,
       "aria-label": `第 ${system.firstMeasure + 1} 至 ${system.lastMeasure + 1} 小节${numberedHands.length === 1 ? handLabel(numberedHands[0]) : "双手"}简谱`,
@@ -1391,7 +1432,7 @@ function renderSystems(container, score, options, derived) {
           svgElement("line", {
             x1: info.endX,
             x2: info.endX,
-            y1: baseline - chordHeight - 30,
+            y1: baseline - chordHeight - 30 - rise,
             y2: baseline + 19,
             class: "notation-barline",
           }),
@@ -1459,9 +1500,9 @@ function renderSystems(container, score, options, derived) {
                 class: "notation-note-glow",
                 "data-hand": hand,
                 x: x - 14,
-                y: baseY - stack - 28,
+                y: baseY - stack - 28 - rise,
                 width: 28,
-                height: stack + 42,
+                height: stack + 42 + rise,
                 rx: 10,
                 visibility: "hidden",
               })
@@ -1469,9 +1510,9 @@ function renderSystems(container, score, options, derived) {
           if (glow) group.append(glow);
           const hit = svgElement("rect", {
             x: edge(partIndex),
-            y: baseY - stack - 32,
+            y: baseY - stack - 32 - rise,
             width: edge(partIndex + 1) - edge(partIndex),
-            height: stack + lift + 57,
+            height: stack + lift + 57 + rise,
             rx: 4,
           });
           group.append(hit);
@@ -1506,7 +1547,7 @@ function renderSystems(container, score, options, derived) {
                   x,
                   y,
                   class: `notation-pitch${note ? "" : " notation-rest"}`,
-                  "font-size": 25,
+                  ...digitStyle,
                   "text-anchor": "middle",
                 },
                 p ? String(p.degree) : "0",
@@ -1519,7 +1560,7 @@ function renderSystems(container, score, options, derived) {
                   "text",
                   {
                     x: x + 10,
-                    y: y - 23,
+                    y: y - 23 - rise,
                     "text-anchor": "middle",
                     class: "notation-fingering",
                     "font-family": "Arial,sans-serif",
@@ -1540,7 +1581,7 @@ function renderSystems(container, score, options, derived) {
                   "text",
                   {
                     x: x - 8,
-                    y: y - 6,
+                    y: y - 6 - rise / 2,
                     "text-anchor": "end",
                     "font-size": 16,
                     class: "notation-pitch",
@@ -1556,9 +1597,9 @@ function renderSystems(container, score, options, derived) {
                     cx: x,
                     cy:
                       p.octave > 0
-                        ? y - 24 - k * 5
+                        ? y - 24 - rise - k * 5
                         : y + 7 + underlineCount * 4 + k * 5,
-                    r: 1.45,
+                    r: system.tallDigits ? 1.95 : 1.45,
                     fill: "#263b35",
                     "pointer-events": "none",
                   }),
@@ -1574,7 +1615,7 @@ function renderSystems(container, score, options, derived) {
                 y1: y + 4 + k * 4,
                 y2: y + 4 + k * 4,
                 stroke: "#263b35",
-                "stroke-width": 1.5,
+                "stroke-width": system.tallDigits ? 2 : 1.5,
                 "pointer-events": "none",
               });
               beams[j].push(line);
@@ -1611,7 +1652,7 @@ function renderSystems(container, score, options, derived) {
                     class: note
                       ? "notation-pitch"
                       : "notation-pitch notation-rest",
-                    "font-size": note ? 18 : 25,
+                    ...(note ? { "font-size": 18 } : digitStyle),
                     "text-anchor": "middle",
                   },
                   note ? "—" : "0",
@@ -1632,7 +1673,7 @@ function renderSystems(container, score, options, derived) {
                   midiName(note.midi, key < 0),
                 ),
               );
-            if (note) event.pitches.push({ ...note, y });
+            if (note) event.pitches.push({ ...note, y: y - rise });
           });
           previous = {
             beat: segment.beat,
@@ -1648,7 +1689,7 @@ function renderSystems(container, score, options, derived) {
             actual === 3 && normal === 2 ? "3" : `${actual}:${normal}`;
           const first = measureEvents[indices[0]],
             last = measureEvents[indices.at(-1)],
-            y = baseline - chordHeight - 39 - level * 17;
+            y = baseline - chordHeight - 39 - rise - level * 17;
           const bracket = svgElement("g", {
             class: "notation-tuplet",
             "aria-label": `${actual}比${normal}连音，可含音符与休止符`,
@@ -2171,6 +2212,23 @@ function renderSystems(container, score, options, derived) {
             bar.weight = columns(bar.index, true).width;
         }
         spaceSystem(system, width, margin);
+        // The tightest single-note runs can have more than 90 onsets per
+        // line. Use spare vertical room, retaining the original x positions.
+        if (
+          system.compactColumns &&
+          system.width > Math.max(pageWidth * 1.4, available * 1.75) &&
+          !hasEffects &&
+          !showNoteNames &&
+          system.dimensions.rows.every((row) => !row.chordHeight)
+        ) {
+          system.tallDigits = true;
+          host.classList.add("tall-digits");
+          const dimensions = system.dimensions;
+          dimensions.baselines = dimensions.baselines.map(
+            (y, i) => y + 16 + i * 32,
+          );
+          dimensions.height += 24 + (dimensions.rows.length - 1) * 32;
+        }
         if (system.width < pageWidth)
           host.style.width = `${(100 * system.width) / pageWidth}%`;
         page.append(host);

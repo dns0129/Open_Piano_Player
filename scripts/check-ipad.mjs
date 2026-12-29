@@ -90,6 +90,8 @@ export async function checkScorePage(
         continue;
       const svg = row.querySelector("svg");
       const ink = svg?.getBoundingClientRect();
+      const digit = svg?.querySelector('.notation-pitch[text-anchor="middle"]');
+      const transform = svg?.getScreenCTM();
       const measures = [
         ...row.querySelectorAll("svg .notation-measure[data-measure]"),
       ];
@@ -98,6 +100,10 @@ export async function checkScorePage(
         box: rect(box),
         svg: ink && rect(ink),
         viewBox: svg?.getAttribute("viewBox"),
+        digitPixels:
+          digit && Number(digit.getAttribute("font-size")) * transform.d,
+        widthUsed:
+          svg && (svg.viewBox.baseVal.width * transform.a) / bounds.width,
         outside:
           ink &&
           measures
@@ -189,6 +195,10 @@ export async function checkScorePage(
     );
   for (const [index, row] of result.rows.entries()) {
     if (!row.complete) fail("clipped or missing SVG on line " + (index + 1));
+    if (name.startsWith("dense-numbered-") && !(row.digitPixels >= 10))
+      fail(`small digits on line ${index + 1}: ${row.digitPixels}`);
+    if (name === "staff-first-1194x834" && !(row.widthUsed >= 0.85))
+      fail(`excess staff margins on line ${index + 1}: ${row.widthUsed}`);
     if (row.overflow > 1 || Math.abs(row.scrollLeft) > 1)
       fail("horizontal scrolling on line " + (index + 1));
     if (index && row.box[1] < result.rows[index - 1].box[3] - 1)
@@ -608,6 +618,7 @@ export async function checkIPad(page, engine, sample) {
     // The bass crosses up into the space below the treble rests. Both
     // hands must still be separately tappable and seek the indicated beat.
     await windowSize(768, 1024);
+    await shot("staff-crossing", true, 1);
     for (const [bar, position] of [
       [15, "1.25"],
       [16, "1"],
@@ -615,13 +626,36 @@ export async function checkIPad(page, engine, sample) {
       const pair = `#notation .notation-hit[aria-label^="定位第 ${bar} 小节，"][aria-label$="，第 ${position} 拍"]`;
       const upper = page.locator(pair + '[data-hand="right"]');
       const lower = page.locator(pair + '[data-hand="left"]');
-      const [a, b] = await Promise.all([
-        upper.boundingBox(),
-        lower.boundingBox(),
-      ]);
+      // Read both SVG targets in one frame. Separate protocol calls can
+      // otherwise straddle replacement of the compact layout on resize.
+      const boxes = await page.locator(pair).evaluateAll((hits) =>
+        Object.fromEntries(
+          hits.map((hit) => {
+            const { x, y, width, height } = hit.getBoundingClientRect();
+            const top = document.elementFromPoint(
+              x + width / 2,
+              y + height / 2,
+            );
+            return [
+              hit.dataset.hand,
+              { y, height, width, reachable: top === hit },
+            ];
+          }),
+        ),
+      );
+      const { right: a, left: b } = boxes;
       assert.ok(
-        a && b && a.y + a.height <= b.y + 0.01,
-        "cross-staff tap targets overlap",
+        a?.reachable &&
+          b?.reachable &&
+          a.height > 0 &&
+          b.height > 0 &&
+          a.width > 0 &&
+          b.width > 0,
+        `unreachable beat in bar ${bar}: ${JSON.stringify(boxes)}`,
+      );
+      assert.ok(
+        a.y + a.height <= b.y + 0.01,
+        `cross-staff tap targets overlap in bar ${bar}: ${JSON.stringify(boxes)}`,
       );
       for (const hit of [lower, upper]) {
         const beat = Number(await hit.getAttribute("data-beat"));

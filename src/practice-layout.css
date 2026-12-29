@@ -1811,6 +1811,13 @@
     position: absolute;
     inset: 0;
   }
+  .notation-page .tall-digits .notation-measure-label,
+  .notation-page .tall-digits .notation-row-label {
+    font-size: 15px;
+  }
+  .notation-page .tall-digits .notation-fingering {
+    font-size: 13px;
+  }
 }
 @media screen and (max-height: 760px), screen and (max-width: 740px) {
   .has-practice .score-stage.has-score-pages {
