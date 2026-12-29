@@ -243,6 +243,54 @@ test("dense iPad rows tighten gaps without dropping accidentals, dots or note ta
   });
 });
 
+test("short iPad pages give stacked digits more room without shifting taps or skipping bars", async () => {
+  const score = sixteenths(16);
+  score.notes = Array.from({ length: 16 }, (_, bar) =>
+    [48, 60, 64, 67, 72].map((midi) => ({
+      id: `bar-${bar}-${midi}`,
+      midi,
+      beat: bar * 4,
+      duration: 1,
+      hand: midi < 60 ? "left" : "right",
+    })),
+  ).flat();
+  await withDOM(905, async (host) => {
+    Object.assign(window, { innerWidth: 1194, innerHeight: 834 });
+    Object.defineProperty(host, "clientHeight", { value: 459 });
+    const selected = [];
+    const renderer = renderNotation(host, score, {
+      mode: "numbered",
+      overflow: "scroll",
+      onPageChange() {},
+      onSeek: (beat) => selected.push(beat),
+    });
+    try {
+      const rows = host.querySelectorAll(".large-digits");
+      assert.equal(rows.length, 4);
+      for (const row of rows) {
+        assert.equal(row.querySelectorAll(".notation-measure").length, 4);
+        const chord = row.querySelectorAll(
+          ".notation-measure:first-of-type .notation-pitch:not(.notation-rest)",
+        );
+        assert.ok(chord.length >= 5);
+        assert.ok(
+          [...chord].every((n) => n.getAttribute("font-size") === "32"),
+        );
+      }
+      host
+        .querySelector('[data-measure="15"] .notation-hit')
+        .dispatchEvent(new window.MouseEvent("click"));
+      assert.deepEqual(selected, [60]);
+      renderer.setZoom(1.15);
+      assert.equal(host.querySelector(".large-digits"), null);
+      renderer.setZoom(1);
+      assert.equal(host.querySelectorAll(".large-digits").length, 4);
+    } finally {
+      renderer.destroy();
+    }
+  });
+});
+
 test("iPad draws all four visible lines before delayed viewport notifications, without engraving the entire book", async () => {
   await withDOM(800, async (host) => {
     const before = globalThis.IntersectionObserver;

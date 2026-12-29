@@ -1811,11 +1811,11 @@
     position: absolute;
     inset: 0;
   }
-  .notation-page .tall-digits .notation-measure-label,
-  .notation-page .tall-digits .notation-row-label {
+  .notation-page :is(.tall-digits, .large-digits) .notation-measure-label,
+  .notation-page :is(.tall-digits, .large-digits) .notation-row-label {
     font-size: 15px;
   }
-  .notation-page .tall-digits .notation-fingering {
+  .notation-page :is(.tall-digits, .large-digits) .notation-fingering {
     font-size: 13px;
   }
 }

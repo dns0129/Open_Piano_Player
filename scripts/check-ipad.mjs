@@ -205,7 +205,14 @@ export async function checkScorePage(
     );
   for (const [index, row] of result.rows.entries()) {
     if (!row.complete) fail("clipped or missing SVG on line " + (index + 1));
-    if (name.startsWith("dense-numbered-") && !(row.digitPixels >= 10))
+    if (
+      (name.startsWith("dense-numbered-") ||
+        name === "short-numbered-1194x834" ||
+        name === "numbered-opening-keyboard-1194x834" ||
+        name === "numbered-500x500" ||
+        name === "numbered-700x500") &&
+      !(row.digitPixels >= 10)
+    )
       fail(`small digits on line ${index + 1}: ${row.digitPixels}`);
     if (name === "staff-first-1194x834" && !(row.widthUsed >= 0.85))
       fail(`excess staff margins on line ${index + 1}: ${row.widthUsed}`);
@@ -419,6 +426,9 @@ export async function checkIPad(page, engine, sample) {
         ".discover-header",
         ".discover-feature",
         ".discover-open",
+        ".discover-row",
+        ".discover-nav",
+        ".discover-actions",
         ".app-header",
         ".practice-layout-bar",
         ".notation-switch button",
@@ -479,6 +489,18 @@ export async function checkIPad(page, engine, sample) {
     const b = record.boxes;
     if (view === "home" && width >= 741 && height >= 1024)
       check(record.rows >= 12, "tall homepage stopped after five rows");
+    if (view === "home" && width >= 500 && width <= 740 && height >= 500) {
+      const row = b[".discover-row"];
+      check(
+        row && row.y + row.h <= b[".discover-nav"]?.y + 1,
+        "first song behind bottom navigation",
+      );
+      check(
+        b[".discover-actions"]?.overflow <= 1 &&
+          b[".discover-feature"]?.overflow <= 1,
+        "featured actions overflow",
+      );
+    }
     if (first !== null) check(!!b["#notation"], "missing score paper");
     if (b["#notation"]) {
       if (first === 1)

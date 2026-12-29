@@ -1430,10 +1430,16 @@ function renderSystems(container, score, options, derived) {
   function drawNumbered(system) {
     const { rows, baselines, height } = system.dimensions;
     const rise = system.tallDigits ? 8 : 0;
-    // Keep the same 16-unit column and use a taller numeral on fast runs.
+    // Fast runs need a narrow face. In short windows with ordinary columns
+    // we can use both the side bearings and the clearance above each digit.
+    // Keep the original tie, beam and touch positions across keyboard folds.
+    const enlarged = system.enlargeDigits;
+    const digitRise = enlarged ? 3 : rise;
     const digitStyle = system.tallDigits
       ? { "font-size": 33, textLength: 16, lengthAdjust: "spacingAndGlyphs" }
-      : { "font-size": 25 };
+      : enlarged
+        ? { "font-size": 32, textLength: 18, lengthAdjust: "spacingAndGlyphs" }
+        : { "font-size": 25 };
     const svg = svgElement("svg", {
       viewBox: `0 0 ${system.width} ${height}`,
       "aria-label": `第 ${system.firstMeasure + 1} 至 ${system.lastMeasure + 1} 小节${numberedHands.length === 1 ? handLabel(numberedHands[0]) : "双手"}简谱`,
@@ -1584,7 +1590,7 @@ function renderSystems(container, score, options, derived) {
                 "text",
                 {
                   x,
-                  y,
+                  y: enlarged ? y + 1 : y,
                   class: `notation-pitch${note ? "" : " notation-rest"}`,
                   ...digitStyle,
                   "text-anchor": "middle",
@@ -1598,8 +1604,8 @@ function renderSystems(container, score, options, derived) {
                 svgElement(
                   "text",
                   {
-                    x: x + 10,
-                    y: y - 23 - rise,
+                    x: x + (enlarged ? 12 : 10),
+                    y: y - 23 - digitRise,
                     "text-anchor": "middle",
                     class: "notation-fingering",
                     "font-family": "Arial,sans-serif",
@@ -1619,10 +1625,10 @@ function renderSystems(container, score, options, derived) {
                 svgElement(
                   "text",
                   {
-                    x: x - 8,
-                    y: y - 6 - rise / 2,
+                    x: x - (enlarged ? 10 : 8),
+                    y: y - 6 - digitRise / 2,
                     "text-anchor": "end",
-                    "font-size": 16,
+                    "font-size": enlarged ? 19 : 16,
                     class: "notation-pitch",
                   },
                   symbol(p.accidental),
@@ -1636,9 +1642,9 @@ function renderSystems(container, score, options, derived) {
                     cx: x,
                     cy:
                       p.octave > 0
-                        ? y - 24 - rise - k * 5
+                        ? y - 24 - digitRise - k * 5
                         : y + 7 + underlineCount * 4 + k * 5,
-                    r: system.tallDigits ? 1.95 : 1.45,
+                    r: digitRise ? 1.95 : 1.45,
                     fill: "#263b35",
                     "pointer-events": "none",
                   }),
@@ -1654,7 +1660,7 @@ function renderSystems(container, score, options, derived) {
                 y1: y + 4 + k * 4,
                 y2: y + 4 + k * 4,
                 stroke: "#263b35",
-                "stroke-width": system.tallDigits ? 2 : 1.5,
+                "stroke-width": digitRise ? 2 : 1.5,
                 "pointer-events": "none",
               });
               beams[j].push(line);
@@ -1669,7 +1675,7 @@ function renderSystems(container, score, options, derived) {
                         ((written.length - 1) * segment.duration) /
                           engraving.printedBeats,
                     ) +
-                    13 +
+                    (enlarged ? 14 : 13) +
                     dot * 5,
                   cy: y - 8,
                   r: 1.8,
@@ -2259,6 +2265,16 @@ function renderSystems(container, score, options, derived) {
             bar.weight = columns(bar.index, true).width;
         }
         spaceSystem(system, width, margin);
+        // At less than half scale the 25-unit digits would drop below
+        // 12.5 CSS px. Only use wider glyphs with the full inter-note gap.
+        if (
+          mode === "numbered" &&
+          !system.compactColumns &&
+          pageWidth > available * 2
+        ) {
+          system.enlargeDigits = true;
+          host.classList.add("large-digits");
+        }
         // The tightest single-note runs can have more than 90 onsets per
         // line. Use spare vertical room, retaining the original x positions.
         if (

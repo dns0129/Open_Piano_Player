@@ -135,7 +135,9 @@ try {
       (view !== "home" && box.header > 80) ||
       (first !== null && !(box.dockBottom <= height + 1)) ||
       (view === "home" &&
-        width === 700 &&
+        width >= 500 &&
+        width <= 740 &&
+        height >= 500 &&
         !(box.firstSongBottom <= box.navTop + 1)) ||
       box.notationErrors
     ) {
