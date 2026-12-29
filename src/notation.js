@@ -348,8 +348,17 @@ function renderSystems(container, score, options, derived) {
       ),
     );
   }
+  // A resize discards the old SVGs. Replace the entire visible page in
+  // that same layout pass, even if WebKit delays IntersectionObserver.
+  // Neighbouring pages still use the one-system-per-frame prefetch queue.
+  function paintPage(index) {
+    const first = index * SYSTEMS_PER_PAGE;
+    for (let line = 0; line < SYSTEMS_PER_PAGE; line++)
+      paint(systems[first + line]);
+  }
   function showPage(index, animate = false) {
     const target = Math.max(0, Math.min(pageCount - 1, index));
+    paintPage(target);
     const top = target * measuredHeight;
     if (target !== pageIndex) {
       pageIndex = target;
@@ -372,14 +381,17 @@ function renderSystems(container, score, options, derived) {
   const segments =
     mode === "roll" ? null : (derived.segments ??= createSegmentReader(score));
 
-  const columnCache = (derived.columns ??= new Map());
-  function columns(index) {
+  function columns(index, compact = false) {
+    const columnCache = compact
+      ? (derived.compactColumns ??= new Map())
+      : (derived.columns ??= new Map());
     if (!columnCache.has(index))
       columnCache.set(
         index,
         numberedColumns(
           numberedHands.flatMap((hand) => segments(index, hand)),
           scoreKeySignature(score, index),
+          { compact },
         ),
       );
     return columnCache.get(index);
@@ -469,6 +481,32 @@ function renderSystems(container, score, options, derived) {
     finish();
     return lifts;
   }
+  function staffDistance(system, minimum) {
+    // In staff spaces, the treble's bottom line is E4 and the bass's top
+    // line is A3. Allow for ledger lines and for rests near either centre.
+    // Work per bar: extremes in different measures cannot meet.
+    let distance = minimum;
+    for (const { index } of system.bars) {
+      const key = scoreKeySignature(score, index);
+      const extension = (hand, direction) => {
+        let extent = -15;
+        for (const event of segments(index, hand))
+          for (const note of event.notes) {
+            const pitch = numberedPitch(note.midi, key, note.pitch);
+            const stepsFromC = pitch.octave * 7 + pitch.degree - 1;
+            extent = Math.max(extent, 5 * (2 + direction * stepsFromC));
+          }
+        return extent;
+      };
+      // Each stave spans 40 units. Two note centres need 43 units of
+      // separation for their hit rectangles and a small gap between them.
+      distance = Math.max(
+        distance,
+        40 + extension("right", -1) + extension("left", 1) + 45,
+      );
+    }
+    return distance;
+  }
   function systemDimensions(system) {
     if (mode === "roll") {
       const start = system.bars[0].start,
@@ -550,16 +588,19 @@ function renderSystems(container, score, options, derived) {
         effectExtra;
       const below =
         Math.max(0, 43 - Math.min(43, ...lower.map((n) => n.midi))) * 3;
+      const distance = staffDistance(system, 97);
       return {
         topY: 15 + above,
-        bottomY: 112 + above,
-        height: 219 + above + below,
+        bottomY: 15 + above + distance,
+        height: 122 + distance + above + below,
       };
     }
+    const distance =
+      scrollable && !options.editGrid ? staffDistance(system, 109) : 109;
     return {
       topY: 28 + topExtra + effectExtra,
-      bottomY: 137 + topExtra + effectExtra,
-      height: 243 + topExtra + bottomExtra + effectExtra,
+      bottomY: 28 + distance + topExtra + effectExtra,
+      height: 134 + distance + topExtra + bottomExtra + effectExtra,
     };
   }
 
@@ -1340,7 +1381,7 @@ function renderSystems(container, score, options, derived) {
             "1 = C",
           ),
         );
-      const spacing = columns(info.index);
+      const spacing = columns(info.index, system.compactColumns);
       const xAtBeat = (beat) => spacing.position(beat, info);
       const anchors = new Map([[info.start, xAtBeat(info.start)]]);
       for (const [row, hand] of numberedHands.entries()) {
@@ -2124,6 +2165,11 @@ function renderSystems(container, score, options, derived) {
         const prefix = system.bars[0].prefix + 2 * margin;
         const width =
           prefix + ((pageWidth - prefix) * system.bars.length) / perLine;
+        if (mode === "numbered" && system.width > pageWidth) {
+          system.compactColumns = true;
+          for (const bar of system.bars)
+            bar.weight = columns(bar.index, true).width;
+        }
         spaceSystem(system, width, margin);
         if (system.width < pageWidth)
           host.style.width = `${(100 * system.width) / pageWidth}%`;
@@ -2139,12 +2185,13 @@ function renderSystems(container, score, options, derived) {
       }
       if (
         options.renderAll ||
-        system.index < (scrollable ? 1 : 3) ||
+        (!pageSize && system.index < (scrollable ? 1 : 3)) ||
         !visibilityObserver
       )
         paint(system);
       else visibilityObserver.observe(host);
     }
+    if (pageSize) paintPage(pageIndex);
     const index = Math.min(measureCount - 1, scoreMeasureIndex(score, beatNow));
     paint(measures[index]?.system);
     update(measures[index]?.system);
@@ -2219,6 +2266,7 @@ function renderSystems(container, score, options, derived) {
       .then(() => {
         status.remove();
         root.removeAttribute("aria-busy");
+        if (!destroyed && pageSize) paintPage(pageIndex);
         if (!destroyed)
           for (const system of systems)
             if (system.pending) {

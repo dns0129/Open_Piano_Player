@@ -605,6 +605,37 @@ export async function checkIPad(page, engine, sample) {
       await windowSize(w, h);
       await shot("staff-first", [834, 1194, 507, 500, 1400].includes(w), 1);
     }
+    // The bass crosses up into the space below the treble rests. Both
+    // hands must still be separately tappable and seek the indicated beat.
+    await windowSize(768, 1024);
+    for (const [bar, position] of [
+      [15, "1.25"],
+      [16, "1"],
+    ]) {
+      const pair = `#notation .notation-hit[aria-label^="定位第 ${bar} 小节，"][aria-label$="，第 ${position} 拍"]`;
+      const upper = page.locator(pair + '[data-hand="right"]');
+      const lower = page.locator(pair + '[data-hand="left"]');
+      const [a, b] = await Promise.all([
+        upper.boundingBox(),
+        lower.boundingBox(),
+      ]);
+      assert.ok(
+        a && b && a.y + a.height <= b.y + 0.01,
+        "cross-staff tap targets overlap",
+      );
+      for (const hit of [lower, upper]) {
+        const beat = Number(await hit.getAttribute("data-beat"));
+        await page.tap("#restart");
+        await hit.tap();
+        await page.waitForFunction(
+          (expected) =>
+            Math.abs(Number(document.querySelector("#seek").value) - expected) <
+            0.01,
+          beat,
+        );
+      }
+    }
+    await page.tap("#restart");
     await windowSize(1194, 834);
     await checkPageTurns(page, shot, "staff", windowSize);
     await seekMiddle(page);

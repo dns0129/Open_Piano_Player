@@ -70,6 +70,20 @@ jobs:
         run: |
           npm run build
           node scripts/check-ipad-local.mjs
+      - name: Save WebKit page geometry and representative scores
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipad-webkit-check
+          path: |
+            output/ipad-layout/webkit/report.json
+            output/ipad-layout/local/report.json
+            output/ipad-layout/webkit/numbered-834x1194.png
+            output/ipad-layout/webkit/staff-first-1194x834.png
+            output/ipad-layout/webkit/dense-numbered-834x1194.png
+            output/ipad-layout/webkit/short-numbered-834x1194.png
+          if-no-files-found: warn
+          retention-days: 2
       - name: Keep the tested browser bundles for local preview
         if: github.event_name == 'push' && success()
         uses: actions/upload-artifact@v4
