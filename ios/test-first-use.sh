@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 out="${RUNNER_TEMP:-$PWD/build}/first-use"
 mkdir -p "$out"
 kind="${1:-iPhone}"
+step="${2:-all}"
 device="$(xcrun simctl list devices available -j | python3 -c '
 import json,sys
 kind=sys.argv[1]
@@ -12,18 +13,31 @@ rows=[d for key,items in json.load(sys.stdin)["devices"].items() if ".iOS-" in k
 rows.sort(key=lambda d: ("Pro 11" in d["name"],d["name"] in ("iPhone 16","iPhone 17","iPhone 15"),"Pro Max" not in d["name"],"Pro" in d["name"]),reverse=True)
 print(rows[0]["name"],file=sys.stderr)
 print(rows[0]["udid"])' "$kind")"
-xcrun simctl boot "$device" || xcrun simctl bootstatus "$device" -b
-xcrun simctl bootstatus "$device" -b
 export NSUnbufferedIO=YES
 args=(-project Qinban.xcodeproj -configuration Debug -destination "id=$device" -derivedDataPath DerivedData -parallel-testing-enabled NO -jobs 2)
-xcodebuild "${args[@]}" -scheme Qinban-FirstUse build-for-testing >"$out/build.log" 2>&1 ||
-  { grep -E 'error:|warning:' "$out/build.log" | head -65; tail -18 "$out/build.log"; exit 1; }
-! find DerivedData/Build/Products/Debug-iphonesimulator/Qinban.app -iname '*.js' | grep .
+if [[ "$step" == all || "$step" == build ]]; then
+  xcodebuild "${args[@]}" -scheme Qinban-FirstUse build-for-testing >"$out/build.log" 2>&1 ||
+    { grep -E 'error:|warning:' "$out/build.log" | head -65; tail -18 "$out/build.log"; exit 1; }
+  if find DerivedData/Build/Products/Debug-iphonesimulator/Qinban.app -iname '*.js' | grep .; then
+    echo "Unexpected script in native application" >&2
+    exit 1
+  fi
+fi
+if [[ "$step" == all || "$step" == boot ]]; then
+  xcrun simctl boot "$device" || xcrun simctl bootstatus "$device" -b
+  xcrun simctl bootstatus "$device" -b
+fi
+[[ "$step" == all || "$step" == test ]] || exit 0
 xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100 || true
 xcrun simctl io "$device" recordVideo --codec=h264 --force "$out/run.mp4" >"$out/capture.log" 2>&1 &
 recorder=$!
 stop_recording() {
   kill -INT "$recorder" 2>/dev/null || true
+  for _ in {1..15}; do
+    kill -0 "$recorder" 2>/dev/null || break
+    sleep 1
+  done
+  kill -TERM "$recorder" 2>/dev/null || true
   wait "$recorder" || true
   xcrun simctl status_bar "$device" clear || true
 }

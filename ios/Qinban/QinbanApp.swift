@@ -101,6 +101,17 @@ final class FirstJourney: ObservableObject {
         self.storage = storage
     }
 
+    #if DEBUG
+    // Injection for the isolated URLProtocol fixtures; no app launch flag bypasses authentication.
+    convenience init(testAccount: NativeAccount, origin: URL, storage: URL) {
+        self.init(storage: storage)
+        account = testAccount
+        service = origin
+        initialConfiguration = false
+        preparing = false
+    }
+    #endif
+
     func configure(retry: Bool = false) async {
         guard initialConfiguration || (retry && !preparing && account.session == nil) else { return }
         initialConfiguration = false

@@ -25,8 +25,14 @@ jobs:
         run: |
           command -v xcodegen || brew install xcodegen
           bash ios/generate.sh
+      - name: Compile SwiftUI and UI test bundle
+        run: bash ios/test-first-use.sh "${{ matrix.device }}" build
+      - name: Start isolated simulator
+        run: bash ios/test-first-use.sh "${{ matrix.device }}" boot
+        timeout-minutes: 6
       - name: Run first-use interactions
-        run: bash ios/test-first-use.sh "${{ matrix.device }}"
+        run: bash ios/test-first-use.sh "${{ matrix.device }}" test
+        timeout-minutes: 8
       - name: Save evidence
         if: always()
         uses: actions/upload-artifact@v4

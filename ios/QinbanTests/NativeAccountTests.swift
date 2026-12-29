@@ -145,6 +145,44 @@ final class NativeAccountTests: XCTestCase {
     }
 
     @MainActor
+    func testAccountAndGuestHaveSeparateFirstRuns() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let client = account()
+        let journey = FirstJourney(testAccount: client, origin: URL(string: "https://account.example")!, storage: folder)
+        XCTAssertEqual(journey.step, .account)
+        journey.enter(offline: false)
+        XCTAssertEqual(journey.step, .account)
+        _ = try await client.requestCode(email: "test@example.org", inviteCode: "7kx2m p9qrt")
+        _ = try await client.verify(code: "01234567", password: "test password")
+        journey.enter(offline: false)
+        XCTAssertEqual(journey.step, .tutorial)
+        journey.select(.classics)
+        journey.profile.saved.insert(MusicPath.classics.firstID)
+        journey.finishTutorial()
+        XCTAssertEqual(journey.step, .library)
+        journey.exit()
+        XCTAssertNil(journey.account.session)
+        journey.enter(offline: true)
+        XCTAssertEqual(journey.step, .tutorial)
+        XCTAssertTrue(journey.profile.saved.isEmpty)
+        XCTAssertEqual(journey.profile.interest, .beginning)
+        journey.finishTutorial()
+        journey.exit()
+        journey.enter(offline: true)
+        XCTAssertEqual(journey.step, .library)
+        journey.tutorial()
+        XCTAssertEqual(journey.step, .tutorial)
+        let other = account()
+        _ = try await other.login(email: "test@example.org", password: "test password")
+        let restored = FirstJourney(testAccount: other, origin: URL(string: "https://account.example")!, storage: folder)
+        restored.enter(offline: false)
+        XCTAssertEqual(restored.step, .library)
+        XCTAssertEqual(restored.chosen?.id, MusicPath.classics.firstID)
+        XCTAssertEqual(restored.profile.saved, [MusicPath.classics.firstID])
+    }
+
+    @MainActor
     func testRegistrationAndLogout() async throws {
         let client = account()
         try await client.loadRegistrationPolicy()
