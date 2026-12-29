@@ -37,6 +37,15 @@ jobs:
           ditto -x -k xcodegen.zip .
           "$PWD/xcodegen/bin/xcodegen" version
           echo "$PWD/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Initialize the Python loopback server dependencies
+        run: |
+          python3 --version
+          time python3 - <<'PY'
+          import http.server, pathlib, threading, time
+          from functools import partial
+          with http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(http.server.SimpleHTTPRequestHandler, directory="dist")) as server:
+              print("Local static server available", server.server_port)
+          PY
       - name: Build the offline site and verify iPad layouts
         run: bash ios/check-ipad-simulator.sh
       - name: Save screenshots, viewport measurements and test log
