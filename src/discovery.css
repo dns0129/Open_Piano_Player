@@ -1315,7 +1315,7 @@ body:has(.discovery) {
   flex-shrink: 0;
 }
 .private-area .score-shelf .shelf-switch button {
-  min-height: 40px;
+  min-height: 44px;
 }
 .discover-row .discover-play.is-playing {
   isolation: isolate;

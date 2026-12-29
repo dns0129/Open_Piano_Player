@@ -24,15 +24,7 @@ final class iPadLayoutTests: XCTestCase {
         XCTAssertEqual(UIDevice.current.userInterfaceIdiom, .pad)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = try XCTUnwrap(scene.windows.first(where: { $0.isKeyWindow }))
-        let landscape = width > height
-        if scene.interfaceOrientation.isLandscape != landscape {
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: landscape ? .landscapeRight : .portrait))
-            let deadline = Date().addingTimeInterval(8)
-            while scene.interfaceOrientation.isLandscape != landscape && Date() < deadline {
-                try await Task.sleep(nanoseconds: 100_000_000)
-            }
-        }
-        XCTAssertEqual(scene.interfaceOrientation.isLandscape, landscape)
+        try await rotate(scene, landscape: width > height)
         let frame = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
@@ -42,21 +34,45 @@ final class iPadLayoutTests: XCTestCase {
             view.stopLoading()
             view.removeFromSuperview()
         }
+        try await exercise(view, scene: scene, frame: frame, size: "\(width)x\(height)")
+    }
+
+    @MainActor
+    private func rotate(_ scene: UIWindowScene, landscape: Bool) async throws {
+        if scene.interfaceOrientation.isLandscape != landscape {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: landscape ? .landscapeRight : .portrait))
+            let deadline = Date().addingTimeInterval(8)
+            while scene.interfaceOrientation.isLandscape != landscape && Date() < deadline {
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+        XCTAssertEqual(scene.interfaceOrientation.isLandscape, landscape)
+    }
+
+    @MainActor
+    private func exercise(_ view: WKWebView, scene: UIWindowScene, frame: CGRect, size: String) async throws {
         let resource = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "origin", withExtension: "txt"))
         let origin = try XCTUnwrap(URL(string: try String(contentsOf: resource, encoding: .utf8)))
         XCTAssertEqual(origin.host, "localhost")
-        let size = "\(width)x\(height)"
-        print("iPad \(size) · simulator window \(window.bounds)")
+        print("iPad \(size) · simulator window \(scene.coordinateSpace.bounds)")
 
         view.load(URLRequest(url: origin))
-        try await inspect(view, name: "\(size)-home", required: ".discover-brand, .discover-search, .discover-tools a[href*='view=audio']")
+        try await inspect(view, name: "\(size)-home", required: ".discover-brand, .discover-search, .discover-tools a[href*='view=audio'], .discover-open[data-go='intermediate-beethoven-woo59'], .discover-cover")
         let audio = try await view.evaluateJavaScript("document.querySelector('.discover-tools a[href*=\"view=audio\"]').href")
         let audioURL = try XCTUnwrap(URL(string: try XCTUnwrap(audio as? String)))
         XCTAssertEqual(audioURL.host, origin.host)
         XCTAssertEqual(audioURL.port, origin.port)
 
-        let practice = try XCTUnwrap(URL(string: "?score=qinban-practice-demo&mode=staff", relativeTo: origin))
-        view.load(URLRequest(url: practice))
+        let opened = try await view.evaluateJavaScript("""
+            (() => {
+              document.querySelector('[data-notation="staff"]').click();
+              const song = document.querySelector('.discover-open[data-go="intermediate-beethoven-woo59"]');
+              if (!song || new URL(song.href).origin !== location.origin) return false;
+              song.click();
+              return true;
+            })()
+            """)
+        XCTAssertEqual(opened as? Bool, true)
         try await inspect(view, name: "\(size)-staff", required: ".notation-root[data-mode=staff] .notation-system svg, .play-button")
         let switched = try await view.evaluateJavaScript("""
             (() => {
@@ -73,6 +89,36 @@ final class iPadLayoutTests: XCTestCase {
         XCTAssertEqual(switched as? Bool, true)
         try await inspect(view, name: "\(size)-numbered", required: ".notation-root[data-mode=numbered] .notation-system svg, .play-button")
 
+        if size == "834x1194" {
+            let progress = try await view.evaluateJavaScript("""
+                (() => {
+                  const seek = document.getElementById('seek');
+                  seek.value = String(Number(seek.max)*0.47);
+                  seek.dispatchEvent(new Event('input', { bubbles:true }));
+                  return seek.value;
+                })()
+                """)
+            let original = try XCTUnwrap(progress as? String)
+            XCTAssertGreaterThan(Double(original) ?? 0, 0)
+            try await Task.sleep(nanoseconds: 850_000_000)
+            let bar = try await view.evaluateJavaScript("document.querySelector('.notation-measure.is-current').dataset.measure")
+            let active = try XCTUnwrap(bar as? String)
+            for landscape in [true, false] {
+                try await rotate(scene, landscape: landscape)
+                view.frame = landscape ? CGRect(x: 0, y: 0, width: frame.height, height: frame.width) : frame
+                let label = landscape ? "1194x834" : size
+                try await inspect(view, name: "\(label)-resume", required: ".notation-measure.is-current .notation-measure-shade, #play, #seek")
+                let position = try await view.evaluateJavaScript("document.getElementById('seek').value")
+                let selected = try await view.evaluateJavaScript("document.querySelector('.notation-measure.is-current').dataset.measure")
+                XCTAssertEqual(position as? String, original)
+                XCTAssertEqual(selected as? String, active)
+            }
+        }
+
+        let library = try XCTUnwrap(URL(string: "?view=library", relativeTo: origin))
+        view.load(URLRequest(url: library))
+        try await inspect(view, name: "\(size)-library", required: ".device-header, .device-header [data-nav=search], #library-query")
+
         view.load(URLRequest(url: audioURL))
         try await inspect(view, name: "\(size)-audio", required: "#transcribe-heading, #choose-audio")
     }
@@ -88,11 +134,22 @@ final class iPadLayoutTests: XCTestCase {
                 const rect = node?.getBoundingClientRect();
                 return rect ? [rect.x, rect.y, rect.width, rect.height] : null;
               });
-              const ready = document.readyState === 'complete' && document.fonts.status === 'loaded'
+              const artLoaded = !items.includes('.discover-brand') || ['lake-piano.webp','score-covers.webp'].every(file =>
+                performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/'+file) && entry.responseEnd > 0)
+              );
+              const paper = document.getElementById('notation')?.getBoundingClientRect();
+              const visibleRows = paper ? [...document.querySelectorAll('#notation .notation-system')].filter(row => {
+                const box = row.getBoundingClientRect();
+                return box.bottom > paper.top + 1 && box.top < paper.bottom - 1;
+              }) : [];
+              const ready = document.readyState === 'complete' && document.fonts.status === 'loaded' && artLoaded
+                && (!items.includes('#seek') || (!!paper && !!bounds[0] && bounds[0][1] >= paper.top - 1
+                  && bounds[0][1] + bounds[0][3] <= paper.bottom + 1))
                 && bounds.every(rect => rect && rect[2] > 0 && rect[3] > 0)
-                && (!items[0].includes('notation-root') || !!document.querySelector('.notation-hit'));
+                && (!items[0].includes('notation-root') || (visibleRows.length >= 2 &&
+                    visibleRows.every(row => row.querySelector('svg')) && !!document.querySelector('.notation-hit')));
               return JSON.stringify({
-                ready, width: innerWidth, height: innerHeight, scrollWidth: root.scrollWidth,
+                ready, artLoaded, visibleRows: visibleRows.length, width: innerWidth, height: innerHeight, scrollWidth: root.scrollWidth,
                 visualWidth: visualViewport.width, visualHeight: visualViewport.height,
                 selectors: items, bounds, path: location.pathname + location.search,
                 alert: document.querySelector('[role=alert], .empty-state')?.textContent?.slice(0, 120)
@@ -129,8 +186,8 @@ final class iPadLayoutTests: XCTestCase {
         for rect in try XCTUnwrap(metrics["bounds"] as? [[Double]]) {
             XCTAssertGreaterThanOrEqual(rect[0], -1, "\(name) \(rect)")
             XCTAssertLessThanOrEqual(rect[0] + rect[2], width + 1, "\(name) \(rect)")
-            XCTAssertGreaterThan(rect[1] + rect[3], 0, "\(name) \(rect)")
-            XCTAssertLessThan(rect[1], height, "\(name) \(rect)")
+            XCTAssertGreaterThanOrEqual(rect[1], -1, "\(name) \(rect)")
+            XCTAssertLessThanOrEqual(rect[1] + rect[3], height + 1, "\(name) \(rect)")
         }
     }
 }

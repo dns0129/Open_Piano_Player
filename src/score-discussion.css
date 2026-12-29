@@ -176,6 +176,22 @@ body:has(.discussion-sheet[open]) {
   color: var(--text-2);
   align-self: center;
 }
+@media (min-width: 601px) {
+  .discussion-sheet {
+    /* Center the dialog in the part of the screen above the software keyboard. */
+    top: var(--discussion-top, 0px);
+    bottom: var(--discussion-lift, 0px);
+    max-height: min(90dvh, calc(var(--discussion-height, 100dvh) - 24px));
+    width: min(560px, calc(100vw - 48px));
+  }
+  .discussion-scroll {
+    min-height: 60px;
+    height: clamp(160px, 38dvh, 420px);
+  }
+  .discussion-sheet :is(header, form, footer, .discussion-support) {
+    flex-shrink: 0;
+  }
+}
 @media (max-width: 600px) {
   .discussion-sheet {
     width: 100%;

@@ -179,6 +179,7 @@ export async function checkIPad(page, engine, sample) {
     await windowSize(...sizes[0]);
     await page.goto("/");
     await visible(".discover-open");
+    await visible('[aria-label="我的账号"]');
     for (const [w, h] of sizes) {
       await windowSize(w, h);
       await shot("home", [834, 1194, 744, 1024, 507].includes(w));
@@ -189,11 +190,36 @@ export async function checkIPad(page, engine, sample) {
     await page.tap(".discover-heart");
     await page.tap("[data-discuss]");
     await visible(".discussion-sheet [data-items]:not([aria-busy])");
+    const draft = "慢练到第三小节时，有什么方法能让两只手的节奏更稳定？";
+    await page.fill(".discussion-sheet textarea", draft);
     await shot("discussion");
     await windowSize(1194, 834);
     await shot("discussion");
+    // Mobile engines do not open a system keyboard in headless mode.
+    // Exercise the visual viewport events with 410pt left above the keyboard.
+    await page.evaluate(() => {
+      const v = window.visualViewport;
+      Object.defineProperty(v, "height", { configurable: true, value: 410 });
+      v.dispatchEvent(new Event("resize"));
+    });
+    await shot("typing");
+    const submit = await page
+      .locator(".discussion-sheet button[type=submit]")
+      .boundingBox();
+    assert.ok(
+      submit && submit.y + submit.height <= 410,
+      "software keyboard hides comment submit",
+    );
+    await page.evaluate(() => {
+      const v = window.visualViewport;
+      delete v.height;
+      v.dispatchEvent(new Event("resize"));
+    });
     await page.tap(".discussion-sheet [data-close]");
     await windowSize(834, 1194);
+    await page.tap("[data-discuss]");
+    assert.equal(await page.inputValue(".discussion-sheet textarea"), draft);
+    await page.tap(".discussion-sheet [data-close]");
     await page.tap('[data-notation="numbered"]');
     await page.tap(".discover-open");
     await visible("#notation [data-mode=numbered] svg");
@@ -212,6 +238,18 @@ export async function checkIPad(page, engine, sample) {
     await visible("#tempo-number");
     await shot("settings");
     await page.keyboard.press("Escape");
+    for (const [w, h] of [
+      [834, 1194],
+      [1194, 834],
+    ]) {
+      await windowSize(w, h);
+      await page.tap('.practice-layout-bar [data-layout="focus"]');
+      await page.locator(".app-header").waitFor({ state: "hidden" });
+      await windowSize(w, h);
+      await shot("focus");
+      await page.keyboard.press("Escape");
+      await visible(".app-header");
+    }
     await windowSize(1194, 834);
     await page.tap('.practice-layout-bar [data-layout="keyboard"]');
     await visible(".piano-key");
@@ -307,6 +345,24 @@ export async function checkIPad(page, engine, sample) {
       await windowSize(w, h);
       await shot("proof");
     }
+    await windowSize(1194, 834);
+    await page.tap("[data-proof-toggle]");
+    await page.tap("[data-audio-save]");
+    await visible('[data-audio-save]:has-text("已保存")');
+    await page.tap('.main-nav [data-nav="library"]');
+    await visible(".shelf-item");
+    await shot("shelf");
+    await windowSize(834, 1194);
+    await page.tap("[data-layout-choice=list]");
+    await visible("[data-shelf-mode=list]");
+    await shot("shelf");
+    await page.tap(".shelf-item [data-listen]");
+    await visible(".discover-player .is-playing");
+    await shot("listen");
+    await page.tap(".shelf-title h3 a");
+    await visible(".notation-system svg");
+    assert.match(await page.textContent("h1.practice-current"), /钢琴课录音/);
+    await shot("reopened");
     assert.deepEqual(issues, []);
     console.log("PASS", engine, report.length, "tablet states");
   } finally {

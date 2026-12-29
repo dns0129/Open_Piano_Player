@@ -16,7 +16,9 @@ export function practiceLayout(presentation, preferences = {}) {
     topbar: true,
     sidebar: roomy,
     keyboard: false,
-    focus: presentation === "portrait" || presentation === "phone-landscape",
+    // Portrait already gives the paper its full width. Keep navigation on
+    // first open and reserve Focus for an intentional distraction-free view.
+    focus: presentation === "phone-landscape",
   };
   for (const panel of panels) {
     const value = preferences?.[presentation]?.[panel];
@@ -63,8 +65,9 @@ export function mountPracticeLayout(
     overlay = viewport.innerWidth < 960 || presentation.startsWith("phone");
     if (!overlay) requestedDrawer = false;
     const drawerOpen = overlay && requestedDrawer;
+    const tablet = presentation === "tablet" || presentation === "portrait";
     const visible = {
-      topbar: layout.topbar,
+      topbar: layout.topbar && !(tablet && layout.focus),
       sidebar: overlay ? drawerOpen : layout.sidebar && !layout.focus,
       keyboard: layout.keyboard && !layout.focus,
     };
@@ -141,7 +144,12 @@ export function mountPracticeLayout(
       if (panel === "sidebar")
         setSidebar(button.getAttribute("aria-expanded") !== "true");
       else if (panel === "focus") change({ focus: !layout.focus });
-      else if (panel === "topbar") change({ topbar: !layout.topbar });
+      else if (panel === "topbar")
+        change(
+          layout.focus && shell.classList.contains("topbar-hidden")
+            ? { topbar: true, focus: false }
+            : { topbar: !layout.topbar },
+        );
       else change({ [panel]: layout.focus || !layout[panel], focus: false });
     }
   };

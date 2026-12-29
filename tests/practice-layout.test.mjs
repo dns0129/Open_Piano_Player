@@ -45,7 +45,8 @@ function setup(width = 1194, height = 834, storage) {
 
 test("iPad portrait and iPhone landscape use the whole score; phones have no default side panel or keyboard", () => {
   assert.equal(practicePresentation(834, 1194), "portrait");
-  assert.equal(practiceLayout("portrait").focus, true);
+  assert.equal(practiceLayout("portrait").focus, false);
+  assert.equal(practiceLayout("portrait").sidebar, false);
   assert.equal(practiceLayout(practicePresentation(1194, 834)).focus, false);
   assert.equal(practicePresentation(390, 844), "phone");
   assert.equal(practicePresentation(844, 390), "phone-landscape");
@@ -109,7 +110,8 @@ test("folding panels and rotating keep the same player, score DOM and current be
     for (const panel of ["topbar", "sidebar", "keyboard"])
       assert.ok(t.shell.classList.contains(`${panel}-hidden`));
     t.resize(834, 1194);
-    assert.ok(t.shell.classList.contains("is-focus"));
+    assert.ok(t.shell.classList.contains("sidebar-hidden"));
+    assert.ok(!t.shell.classList.contains("topbar-hidden"));
     play.click();
     assert.equal(played, 1);
     assert.equal(seek.value, "48");
@@ -131,12 +133,17 @@ test("folding panels and rotating keep the same player, score DOM and current be
   }
 });
 
-test("leaving portrait focus is reversible and does not change the landscape layout", () => {
+test("entering and leaving portrait focus is reversible and does not change the landscape layout", () => {
   const t = setup(834, 1194);
   try {
+    assert.ok(!t.shell.classList.contains("topbar-hidden"));
+    t.click("focus");
     assert.ok(t.shell.classList.contains("is-focus"));
+    assert.ok(t.shell.classList.contains("topbar-hidden"));
+    assert.ok(t.shell.querySelector(".app-header").inert);
     t.click("focus");
     assert.ok(!t.shell.classList.contains("is-focus"));
+    assert.ok(!t.shell.classList.contains("topbar-hidden"));
     t.click("keyboard");
     t.resize(1194, 834);
     assert.ok(t.shell.classList.contains("keyboard-hidden"));
@@ -191,9 +198,12 @@ test("corrupt preferences and unavailable storage do not prevent reading a score
       },
     });
     try {
-      assert.ok(t.shell.classList.contains("is-focus"));
-      t.click("focus");
       assert.ok(!t.shell.classList.contains("is-focus"));
+      t.click("focus");
+      assert.ok(t.shell.classList.contains("is-focus"));
+      t.click("topbar");
+      assert.ok(!t.shell.classList.contains("is-focus"));
+      assert.ok(!t.shell.classList.contains("topbar-hidden"));
     } finally {
       t.close();
     }

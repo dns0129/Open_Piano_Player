@@ -56,6 +56,7 @@ export function showScoreDiscussion({ client, item, trigger }) {
   const viewport = window.visualViewport;
   const fitViewport = () => {
     if (!viewport) return;
+    dialog.style.setProperty("--discussion-top", viewport.offsetTop + "px");
     dialog.style.setProperty("--discussion-height", viewport.height + "px");
     dialog.style.setProperty(
       "--discussion-lift",
