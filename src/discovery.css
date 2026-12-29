@@ -448,10 +448,21 @@ body:has(.discovery) {
   flex: none;
   width: 64px;
   height: 64px;
-  background: var(--surface-2) url("/images/score-covers.webp") var(--cover-x)
-    var(--cover-y) / 302% 302%;
+  position: relative;
+  overflow: hidden;
+  background: var(--surface-2);
   border-radius: 12px;
   box-shadow: inset 0 0 0 1px #183e2d0c;
+}
+.discover-cover > img {
+  position: absolute;
+  max-width: none;
+  width: 302%;
+  height: 302%;
+  left: var(--cover-x);
+  top: var(--cover-y);
+  transform: translate(calc(0% - var(--cover-x)), calc(0% - var(--cover-y)));
+  pointer-events: none;
 }
 .discover-info {
   display: grid;

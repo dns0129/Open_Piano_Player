@@ -24,7 +24,8 @@ final class iPadLayoutTests: XCTestCase {
         XCTAssertEqual(UIDevice.current.userInterfaceIdiom, .pad)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = try XCTUnwrap(scene.windows.first(where: { $0.isKeyWindow }))
-        try await rotate(scene, landscape: width > height)
+        // A narrow Split View column is taller than wide on a landscape iPad.
+        try await rotate(scene, landscape: width > height || width == 500)
         let frame = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
@@ -39,14 +40,17 @@ final class iPadLayoutTests: XCTestCase {
 
     @MainActor
     private func rotate(_ scene: UIWindowScene, landscape: Bool) async throws {
-        if scene.interfaceOrientation.isLandscape != landscape {
+        for _ in 0..<3 {
+            if scene.interfaceOrientation.isLandscape == landscape { break }
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: landscape ? .landscapeRight : .portrait))
-            let deadline = Date().addingTimeInterval(8)
+            let deadline = Date().addingTimeInterval(10)
             while scene.interfaceOrientation.isLandscape != landscape && Date() < deadline {
                 try await Task.sleep(nanoseconds: 100_000_000)
             }
         }
         XCTAssertEqual(scene.interfaceOrientation.isLandscape, landscape)
+        let bounds=scene.coordinateSpace.bounds
+        XCTAssertEqual(bounds.width > bounds.height, landscape)
     }
 
     @MainActor
@@ -134,9 +138,11 @@ final class iPadLayoutTests: XCTestCase {
                 const rect = node?.getBoundingClientRect();
                 return rect ? [rect.x, rect.y, rect.width, rect.height] : null;
               });
-              const artLoaded = !items.includes('.discover-brand') || ['lake-piano.webp','score-covers.webp'].every(file =>
+              const covers = [...document.querySelectorAll('.discover-row .discover-cover img')];
+              const artLoaded = !items.includes('.discover-brand') || (covers.length>=10 &&
+                covers.every(img => img.complete && img.naturalWidth>0) && ['lake-piano.webp','score-covers.webp'].every(file =>
                 performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/'+file) && entry.responseEnd > 0)
-              );
+              ));
               const paper = document.getElementById('notation')?.getBoundingClientRect();
               const visibleRows = paper ? [...document.querySelectorAll('#notation .notation-system')].filter(row => {
                 const box = row.getBoundingClientRect();
@@ -146,7 +152,7 @@ final class iPadLayoutTests: XCTestCase {
                 && (!items.includes('#seek') || (!!paper && !!bounds[0] && bounds[0][1] >= paper.top - 1
                   && bounds[0][1] + bounds[0][3] <= paper.bottom + 1))
                 && bounds.every(rect => rect && rect[2] > 0 && rect[3] > 0)
-                && (!items[0].includes('notation-root') || (visibleRows.length >= 2 &&
+                && (!(items[0].includes('notation-root') || items.includes('#seek')) || (visibleRows.length >= 2 &&
                     visibleRows.every(row => row.querySelector('svg')) && !!document.querySelector('.notation-hit')));
               return JSON.stringify({
                 ready, artLoaded, visibleRows: visibleRows.length, width: innerWidth, height: innerHeight, scrollWidth: root.scrollWidth,

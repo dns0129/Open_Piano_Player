@@ -33,7 +33,7 @@ function firstPageSize() {
 const time = (seconds) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 const cover = (item) =>
-  `<span class="discover-cover" aria-hidden="true" style="--cover-x:${(item.art % 3) * 50}%;--cover-y:${Math.floor(item.art / 3) * 50}%"></span>`;
+  `<span class="discover-cover" aria-hidden="true" style="--cover-x:${(item.art % 3) * 50}%;--cover-y:${Math.floor(item.art / 3) * 50}%"><img src="${assetURL("/images/score-covers.webp")}" alt="" decoding="sync" draggable="false" /></span>`;
 const privateArt = (row) => (parseInt(row.entryId.slice(0, 6), 16) || 0) % 9;
 
 export function mountDiscovery(
