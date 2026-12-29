@@ -2,7 +2,7 @@ import "./viewport.js";
 import { assetURL, brandMarkURL } from "../lib/asset-url.mjs";
 import { PUBLIC_SCORE_IDS } from "../lib/discovery-catalog.mjs";
 import { capabilities } from "./capabilities.js";
-import { esc, icon, read, refreshIcons } from "./ui.js";
+import { esc, icon, read, refreshIcons, savePreference } from "./ui.js";
 import { createScorePreview } from "./score-preview.js";
 import {
   matchingScores,
@@ -371,9 +371,7 @@ export function mountDiscovery(
     }
     if (d.notation) {
       mode = d.notation;
-      try {
-        localStorage.setItem("qinban-mode", JSON.stringify(mode));
-      } catch {}
+      savePreference("qinban-mode", mode);
       paint();
     }
     if ("favourites" in d || d.category || "reset" in d) {

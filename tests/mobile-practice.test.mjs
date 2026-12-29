@@ -54,7 +54,10 @@ async function withDOM(width, run) {
     });
     Element.setTextMeasurementCanvas(document.createElement("canvas"));
     const host = document.querySelector("#host");
-    Object.defineProperty(host, "clientWidth", { value: width });
+    Object.defineProperty(host, "clientWidth", {
+      value: width,
+      writable: true,
+    });
     return await run(host);
   } finally {
     Element.setTextMeasurementCanvas(measurementCanvas);
@@ -73,6 +76,86 @@ const systemScales = (host) =>
       scrolls: system.parentElement.classList.contains("notation-row"),
     };
   });
+
+test("iPad keeps the selected first-page measure in view across keyboard and Split View changes", async () => {
+  await withDOM(1000, async (host) => {
+    const previous = {
+      ResizeObserver: globalThis.ResizeObserver,
+      requestAnimationFrame: globalThis.requestAnimationFrame,
+    };
+    let resize, renderer;
+    try {
+      // Isolate reflow from follow-on-seek. The user hasn't scrolled yet.
+      globalThis.requestAnimationFrame = () => 1;
+      globalThis.ResizeObserver = class {
+        constructor(callback) {
+          resize = callback;
+        }
+        observe() {}
+        disconnect() {}
+      };
+      Object.defineProperty(host, "clientHeight", {
+        value: 680,
+        writable: true,
+      });
+      host.getBoundingClientRect = () => ({
+        top: 0,
+        bottom: host.clientHeight,
+        height: host.clientHeight,
+      });
+      window.HTMLElement.prototype.getBoundingClientRect = function () {
+        const top = 60 + Number(this.dataset.system) * 180 - host.scrollTop;
+        return { top, bottom: top + 168, height: 168 };
+      };
+      const resizeTo = async (width, height) => {
+        host.clientWidth = width;
+        host.clientHeight = height;
+        resize();
+        await new Promise((resolve) => setTimeout(resolve, 110));
+      };
+      renderer = renderNotation(host, sixteenths(12), {
+        mode: "numbered",
+        overflow: "scroll",
+      });
+      renderer.setBeat(0);
+      const third = host.querySelectorAll(".notation-system")[2];
+      const bar = Number(third.dataset.firstMeasure);
+      renderer.setBeat(bar * 4);
+      assert.equal(host.scrollTop, 0);
+      const checkBar = () => {
+        const target = host
+          .querySelector(`[data-measure="${bar}"].is-current`)
+          .closest(".notation-system");
+        const box = target.getBoundingClientRect();
+        assert.ok(
+          box.top >= 0 && box.bottom <= host.clientHeight,
+          JSON.stringify(box),
+        );
+      };
+      checkBar();
+      await resizeTo(1000, 460);
+      checkBar();
+      assert.ok(third.isConnected, "height alone does not replace SVGs");
+      await resizeTo(1000, 680);
+      host.scrollTop = 0;
+      host.dispatchEvent(new window.Event("scroll"));
+      await resizeTo(490, 550);
+      checkBar();
+      renderer.setBeat(0);
+      host.scrollTop = 0;
+      host.dispatchEvent(new window.Event("scroll"));
+      await resizeTo(1000, 680);
+      assert.equal(
+        host.scrollTop,
+        0,
+        "the title stays visible at the beginning",
+      );
+    } finally {
+      renderer?.destroy();
+      Object.assign(globalThis, previous);
+    }
+  });
+});
 
 test("a phone-width practice score never shrinks a dense bar below the readable size; it scrolls sideways instead", async () => {
   await withDOM(360, async (host) => {

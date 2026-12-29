@@ -1,4 +1,4 @@
-import { $, $$, esc, icon, read, refreshIcons } from "./ui.js";
+import { $, $$, esc, icon, read, refreshIcons, savePreference } from "./ui.js";
 import { createPracticeRenderer } from "./notation.js";
 import { createAudioListening } from "./audio-listening.js";
 import { bindProofTools, proofTools } from "./audio-proof.js";
@@ -593,7 +593,10 @@ export function createAudioWorkspace({
       });
       draft.saved = true;
       syncDraft();
-      if (draft === a) toast("乐谱已保存到我的曲库。");
+      if (draft === a) {
+        savePreference("qinban-mode", a.notation);
+        toast("乐谱已保存到我的曲库。");
+      }
     } catch (error) {
       if (draft === a) {
         const reason = error.message || "暂时无法保存，请重试。";
@@ -699,6 +702,7 @@ export function createAudioWorkspace({
     $$("[data-audio-notation]").forEach((button) => {
       button.onclick = () => {
         a.notation = button.dataset.audioNotation;
+        savePreference("qinban-mode", a.notation);
         $$("[data-audio-notation]").forEach((option) =>
           option.setAttribute("aria-pressed", String(button === option)),
         );

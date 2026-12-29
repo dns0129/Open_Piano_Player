@@ -91,6 +91,7 @@ export async function checkIPad(page, engine, sample) {
         ".notation-switch button",
         ".practice-layout-bar .score-zoom",
         ".notation-measure.is-current",
+        ".notation-measure.is-current .notation-measure-shade",
         "#notation",
         ".practice-sidebar",
         ".playback-dock",
@@ -145,16 +146,18 @@ export async function checkIPad(page, engine, sample) {
     if (b["#notation"]) {
       if (view === "numbered")
         check(record.scroll < 2, "score title clipped after rotation");
-      if (["staff", "selection", "playing"].includes(view)) {
-        const current = b[".notation-measure.is-current"];
+      if (["staff", "selection", "playing", "with-keys"].includes(view)) {
+        const current =
+          b[".notation-measure.is-current .notation-measure-shade"];
         const paper = b["#notation"];
         check(
           current &&
-            current.y + current.h / 2 >= paper.y &&
-            current.y + current.h / 2 <= paper.y + paper.h,
+            current.y >= paper.y - 1 &&
+            current.y + current.h <= paper.y + paper.h + 1,
           "current measure left the paper",
         );
       }
+      check(b[".practice-layout-bar"].overflow <= 1, "tool strip clipped");
       for (const s of [
         ".practice-layout-bar",
         "#play",
@@ -263,6 +266,18 @@ export async function checkIPad(page, engine, sample) {
       await visible(".app-header");
     }
     await windowSize(1194, 834);
+    for (const control of [
+      "#tempo-number",
+      "#practice-sidebar [data-layout-close]",
+    ]) {
+      await page.locator(control).focus();
+      await windowSize(834, 1194);
+      assert.equal(
+        await page.evaluate(() => document.activeElement.dataset.layout),
+        "sidebar",
+      );
+      await windowSize(1194, 834);
+    }
     await page.tap('.practice-layout-bar [data-layout="keyboard"]');
     await visible(".piano-key");
     await shot("keyboard");
@@ -276,6 +291,15 @@ export async function checkIPad(page, engine, sample) {
       .tap();
     await visible('#notation .notation-measure.is-current[data-measure="8"]');
     await shot("selection");
+    await page.tap('.practice-layout-bar [data-layout="keyboard"]');
+    await windowSize(1194, 834);
+    await shot("with-keys");
+    await page.tap('.practice-layout-bar [data-layout="keyboard"]');
+    await windowSize(1194, 834);
+    await page.locator("#notation").evaluate((paper) => {
+      paper.scrollTop = 0;
+    });
+    await page.waitForTimeout(100);
     await windowSize(507, 768);
     await shot("selection");
     await windowSize(1194, 834);
@@ -333,13 +357,13 @@ export async function checkIPad(page, engine, sample) {
       }, n);
     const [distance] = await locateBar(measure);
     await page.locator("#notation").evaluate((paper, delta) => {
-      paper.scrollTop += delta + 8;
+      paper.scrollTop += delta - 4;
     }, distance);
     await page.waitForTimeout(120);
     await windowSize(834, 1194);
     const [start, end, height] = await locateBar(measure);
     assert.ok(
-      end > 0 && start < height,
+      start >= -1 && end <= height + 1,
       "manual page turn lost after rotation " +
         JSON.stringify([start, end, height]),
     );
@@ -403,7 +427,7 @@ export async function checkIPad(page, engine, sample) {
     await visible(".discover-player .is-playing");
     await shot("listen");
     await page.tap(".shelf-title h3 a");
-    await visible(".notation-system svg");
+    await visible("#notation [data-mode=numbered] .notation-system svg");
     assert.match(await page.textContent("h1.practice-current"), /钢琴课录音/);
     await shot("reopened");
     assert.deepEqual(issues, []);

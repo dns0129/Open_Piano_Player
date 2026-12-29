@@ -149,3 +149,10 @@ export const read = (key, fallback) => {
     return fallback;
   }
 };
+export function savePreference(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Browsing, transcription and practice still work without storage.
+  }
+}

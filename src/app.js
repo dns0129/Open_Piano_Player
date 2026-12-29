@@ -6,7 +6,7 @@ import { createSearchWorkspace } from "./search-workspace.js";
 import { createScoreOutput, practiceTitle } from "./score-output.js";
 import { readScoreDocument, toPracticeScore } from "../lib/score-document.ts";
 import { createLibraryPanel } from "./library-panel.js";
-import { $, $$, esc, icon, refreshIcons, read } from "./ui.js";
+import { $, $$, esc, icon, refreshIcons, read, savePreference } from "./ui.js";
 import { capabilities } from "./capabilities.js";
 import { createApiClient } from "./api-client.js";
 import { createLibraryClient, preserveOriginalFile } from "./library.js";
@@ -825,16 +825,8 @@ function bindNotationModes() {
     if (state.mode === mode) return;
     state.mode = mode;
     syncAddress();
-    if (mode !== "source") {
-      try {
-        localStorage.setItem(
-          sectionKey("qinban-mode", state.section),
-          JSON.stringify(mode),
-        );
-      } catch {
-        /* The current view still works without storage. */
-      }
-    }
+    if (mode !== "source")
+      savePreference(sectionKey("qinban-mode", state.section), mode);
     picker.value = mode;
     for (const button of buttons)
       button.setAttribute("aria-pressed", String(button.dataset.mode === mode));

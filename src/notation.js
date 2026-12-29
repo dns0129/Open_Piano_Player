@@ -301,6 +301,7 @@ function renderSystems(container, score, options, derived) {
     destroyed = false,
     layoutWidth = 0,
     measuredWidth = 0,
+    measuredHeight = 0,
     resizeTimer = 0,
     scrollFrame = 0,
     paintFrame = 0,
@@ -1804,14 +1805,20 @@ function renderSystems(container, score, options, derived) {
   // the old scroll offset may now point at a completely different measure.
   function captureAnchor() {
     if (!systems.length || !container.getBoundingClientRect) return null;
-    if (container.scrollTop <= 0) return { start: true };
+    const atStart = container.scrollTop <= 0;
+    if (atStart && currentIndex <= 0) return { start: true };
     const { top, bottom, height } = container.getBoundingClientRect();
     const cursor = measures[currentIndex]?.system.host.getBoundingClientRect();
     if (cursor && height && options.autoScroll !== false) {
       const center = (cursor.top + cursor.bottom) / 2;
       if (center >= top && center <= bottom)
-        return { measure: currentIndex, center: (center - top) / height };
+        return {
+          measure: currentIndex,
+          center: (center - top) / height,
+          atStart,
+        };
     }
+    if (atStart) return { start: true };
     // A manual page turn must survive rotation even if playback is elsewhere.
     let low = 0,
       high = systems.length - 1;
@@ -1839,8 +1846,11 @@ function renderSystems(container, score, options, derived) {
     }
     const system = anchor && measures[anchor.measure]?.system;
     if (!system) return;
+    if (anchor.atStart) container.scrollTop = 0;
     const box = system.host.getBoundingClientRect(),
       paper = container.getBoundingClientRect();
+    if (anchor.atStart && box.top >= paper.top && box.bottom <= paper.bottom)
+      return;
     const space = paper.height - box.height;
     const offset =
       anchor.center === undefined
@@ -1900,6 +1910,7 @@ function renderSystems(container, score, options, derived) {
     visibilityObserver?.disconnect();
     paintQueue.clear();
     measuredWidth = container.clientWidth || 0;
+    measuredHeight = container.clientHeight || 0;
     const available = scrollable
       ? contentWidth()
       : Math.max(240, Math.floor(container.clientWidth || 800));
@@ -1979,8 +1990,21 @@ function renderSystems(container, score, options, derived) {
   }
   function relayout() {
     const anchor = scrollable ? (readingPosition ?? captureAnchor()) : null;
-    rebuild();
-    restoreAnchor(anchor);
+    if (Math.abs(container.clientWidth - measuredWidth) >= 8) {
+      rebuild();
+      restoreAnchor(anchor);
+    } else {
+      // Unfolding the piano keyboard can hide the active row even though
+      // the width and line breaks are unchanged. Never engrave again for it.
+      const height = container.clientHeight;
+      if (height < measuredHeight && anchor?.center !== undefined) {
+        const paper = container.getBoundingClientRect();
+        const row =
+          measures[anchor.measure]?.system.host.getBoundingClientRect();
+        if (row && row.bottom > paper.bottom) restoreAnchor(anchor);
+      }
+      measuredHeight = height;
+    }
     if (scrollable) rememberPosition();
   }
   function follow(info) {
@@ -2063,7 +2087,12 @@ function renderSystems(container, score, options, derived) {
     typeof ResizeObserver !== "undefined"
       ? new ResizeObserver(() => {
           clearTimeout(resizeTimer);
-          if (destroyed || Math.abs(container.clientWidth - measuredWidth) < 8)
+          if (
+            destroyed ||
+            (Math.abs(container.clientWidth - measuredWidth) < 8 &&
+              (!scrollable ||
+                Math.abs(container.clientHeight - measuredHeight) < 8))
+          )
             return;
           // Let the sidebar finish moving before re-engraving the paper.
           resizeTimer = setTimeout(relayout, scrollable ? 80 : 0);
@@ -2187,9 +2216,12 @@ function renderSystems(container, score, options, derived) {
       paint(info.system);
       update(info.system);
       if (reveal) followHold = 0;
-      if ((reveal || index !== currentIndex) && options.autoScroll !== false)
-        follow(info);
+      const moved = reveal || index !== currentIndex;
       currentIndex = index;
+      if (moved && options.autoScroll !== false) {
+        if (scrollable) rememberPosition();
+        follow(info);
+      }
     },
     destroy() {
       destroyed = true;
