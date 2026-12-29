@@ -40,7 +40,12 @@ final class FirstUseTests: XCTestCase {
         capture("04-code")
         tap("account.method")
         tap("account.offline")
+        // The time from locating a button to synthesizing its tap can exceed
+        // one entire slide on a busy simulator. Pin the page using the actual
+        // progress control, then test hands-off paging separately on replay.
+        tap("tour.step.0")
         tap("interest.intermediate-beethoven-woo59")
+        XCTAssertTrue(element("listen.intermediate-beethoven-woo59").waitForExistence(timeout: 10))
         capture("05-interest")
         tap("tour.next")
         tap("tour.example")
