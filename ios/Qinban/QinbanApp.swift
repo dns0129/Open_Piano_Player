@@ -195,7 +195,17 @@ final class FirstJourney: ObservableObject {
         choose(NativeLibrary.items.first { $0.id == path.firstID })
     }
 
+    func preparePractice(from results: [NativePiece]) {
+        if let first = results.first, chosen.map({ results.contains($0) }) != true {
+            choose(first)
+        }
+        player.seek(to: 0)
+    }
+
     func tutorial() {
+        query = ""
+        player.loop = nil
+        player.speed = 1
         player.stop()
         step = .tutorial
     }

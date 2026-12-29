@@ -28,6 +28,7 @@ if [[ "$step" == all || "$step" == boot ]]; then
   xcrun simctl bootstatus "$device" -b
 fi
 [[ "$step" == all || "$step" == test ]] || exit 0
+ditto -c -k --keepParent DerivedData/Build/Products/Debug-iphonesimulator/Qinban.app "$out/Qinban-Simulator.zip"
 xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100 || true
 xcrun simctl io "$device" recordVideo --codec=h264 --force "$out/run.mp4" >"$out/capture.log" 2>&1 &
 recorder=$!
@@ -48,5 +49,4 @@ xcodebuild "${args[@]}" -scheme Qinban-FirstUse -resultBundlePath "$bundle" test
 stop_recording
 trap - EXIT
 xcrun xcresulttool export attachments --path "$bundle" --output-path "$out/shots" || status=1
-ditto -c -k --keepParent DerivedData/Build/Products/Debug-iphonesimulator/Qinban.app "$out/Qinban-Simulator.zip"
 exit "$status"

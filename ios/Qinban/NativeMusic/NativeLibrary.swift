@@ -173,6 +173,11 @@ struct NativeScore: Decodable {
     let measureMap: [Measure]?
     let tempoMap: [Tempo]?
 
+    // Keep the keyboard fixed while playing so the same finger always triggers the same note.
+    var startingOctave: Int {
+        min(96, max(24, ((notes.first?.midi ?? 60) / 12) * 12))
+    }
+
     var measureStarts: [Double] {
         if let measureMap, !measureMap.isEmpty { return measureMap.map(\.beat) }
         let length = Double(timeSignature[0]) * 4 / Double(timeSignature[1])

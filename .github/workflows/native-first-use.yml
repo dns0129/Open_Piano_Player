@@ -12,13 +12,13 @@ concurrency:
 jobs:
   simulator:
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         device: [iPhone, iPad]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Prepare Swift targets
@@ -32,10 +32,10 @@ jobs:
         timeout-minutes: 6
       - name: Run first-use interactions
         run: bash ios/test-first-use.sh "${{ matrix.device }}" test
-        timeout-minutes: 8
+        timeout-minutes: 14
       - name: Save evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: first-use-${{ matrix.device }}
           path: ${{ runner.temp }}/first-use

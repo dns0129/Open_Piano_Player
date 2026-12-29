@@ -34,6 +34,8 @@ targets:
           - Assets.xcassets
       - path: build/SelectedMusic
         buildPhase: resources
+      - path: ../public/images/score-covers.webp
+        buildPhase: resources
       - path: ../public/audio/piano
         buildPhase: resources
         excludes: ["README.txt"]

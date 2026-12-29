@@ -3,6 +3,7 @@ import SwiftUI
 struct AccountLanding: View {
     @EnvironmentObject private var journey: FirstJourney
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.verticalSizeClass) private var orientation
     @Environment(\.dynamicTypeSize) private var type
     @State private var opened = false
     @State private var typing = false
@@ -11,7 +12,7 @@ struct AccountLanding: View {
         GeometryReader { geometry in
             let w = geometry.size.width
             let h = geometry.size.height
-            let wide = w >= 740 && w > h * 0.84 && !type.isAccessibilitySize
+            let wide = (w >= 940 || (w >= 610 && orientation == .compact)) && !type.isAccessibilitySize
             let panel: CGFloat = min(476, w * 0.48)
             let insets = geometry.safeAreaInsets
             let artHeight = wide ? h : min(w * 1.14, max(210, h - 360))

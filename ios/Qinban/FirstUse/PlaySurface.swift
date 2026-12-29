@@ -65,7 +65,7 @@ struct Transport: View {
                     player.loop = start...end
                 }
             } label: {
-                Label(player.loop == nil ? "循环两节" : "退出循环", systemImage: "repeat")
+                Label(player.loop == nil ? "循环两小节" : "退出循环", systemImage: "repeat")
                     .frame(minHeight: 46)
                     .foregroundStyle(player.loop == nil ? LakeColor.pearl : LakeColor.gold)
             }
@@ -109,7 +109,7 @@ struct PlayableKeys: View {
             let active = Set((player.score?.notes ?? []).filter {
                 player.isPlaying && $0.beat <= player.beat && $0.beat + $0.duration > player.beat
             }.map { $0.midi })
-            let keys = KeyShape.octave(base: 60, width: box.size.width, height: box.size.height)
+            let keys = KeyShape.octave(base: player.score?.startingOctave ?? 60, width: box.size.width, height: box.size.height)
             ZStack(alignment: .topLeading) {
                 ForEach(keys) { key in
                     keyView(key, down: active.contains(key.id) || touched == key.id)

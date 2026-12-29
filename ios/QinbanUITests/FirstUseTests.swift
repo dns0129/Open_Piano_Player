@@ -47,7 +47,7 @@ final class FirstUseTests: XCTestCase {
         tap("listen.intermediate-beethoven-woo59")
         capture("07-preview")
         tap("tour.next")
-        tap("key.60")
+        tap("key.72")
         tap("player.slow")
         tap("player.loop")
         tap("player.play")

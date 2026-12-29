@@ -3,6 +3,32 @@ import XCTest
 @testable import Qinban
 
 final class NativeMusicTests: XCTestCase {
+    @MainActor
+    func testSearchToPracticeAndReplay() async throws {
+        let journey = FirstJourney(storage: nil)
+        journey.enter(offline: true)
+        let original = try XCTUnwrap(journey.chosen)
+        let results = NativeLibrary.search("贝多芬")
+        journey.preparePractice(from: results)
+        XCTAssertNotEqual(journey.chosen, original)
+        XCTAssertEqual(journey.chosen, results.first)
+        XCTAssertEqual(journey.player.score?.startingOctave, 72)
+        let selected = try XCTUnwrap(results.last)
+        journey.choose(selected)
+        journey.player.seek(to: 2)
+        journey.preparePractice(from: results)
+        XCTAssertEqual(journey.chosen, selected)
+        XCTAssertEqual(journey.player.beat, 0)
+        journey.preparePractice(from: [])
+        XCTAssertEqual(journey.chosen, selected)
+        journey.player.speed = 0.75
+        journey.player.loop = 2...4
+        journey.tutorial()
+        XCTAssertNil(journey.player.loop)
+        XCTAssertEqual(journey.player.speed, 1)
+        XCTAssertEqual(journey.player.beat, 0)
+    }
+
     func testPublicCatalogueAndSearch() {
         XCTAssertEqual(NativeLibrary.items.count, 29)
         XCTAssertEqual(NativeLibrary.search("", level: "吉他").count, 4)
@@ -34,7 +60,7 @@ final class NativeMusicTests: XCTestCase {
     }
 
     @MainActor
-    func testBundledPianoSamples() throws {
+    func testBundledPianoSamples() async throws {
         let samples = try NativePiano.readSamples()
         XCTAssertEqual(samples.count, 30)
         for sample in samples {
@@ -47,7 +73,7 @@ final class NativeMusicTests: XCTestCase {
     }
 
     @MainActor
-    func testTransportBoundsAndReset() throws {
+    func testTransportBoundsAndReset() async throws {
         let player = NativePlayer()
         let exercise = try XCTUnwrap(NativeLibrary.items.last).load()
         player.load(exercise)

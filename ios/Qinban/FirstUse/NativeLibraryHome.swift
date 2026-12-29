@@ -143,10 +143,7 @@ struct NativeLibraryHome: View {
             HStack(spacing: 8) {
                 Button { open(piece) } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: piece.level == "吉他" ? "guitars" : "pianokeys")
-                            .font(.title3).frame(width: 45, height: 49)
-                            .background(piece.level == "入门" ? Color.green.opacity(0.09) : Color.orange.opacity(0.13),
-                                        in: RoundedRectangle(cornerRadius: 12))
+                        PieceCover(piece: piece, side: 52)
                         VStack(alignment: .leading, spacing: 6) {
                             Text(piece.title).font(.headline).fixedSize(horizontal: false, vertical: true)
                             Text(piece.shortComposer + " · " + piece.level + " · " + piece.meter)
@@ -284,5 +281,31 @@ private struct NativeCredits: View {
             }.navigationTitle("曲谱与音色来源").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("完成") { dismiss() } }
         }
+    }
+}
+
+struct PieceCover: View {
+    let piece: NativePiece
+    let side: CGFloat
+
+    private static let sheet = Bundle.main.path(forResource: "score-covers", ofType: "webp")
+        .flatMap { UIImage(contentsOfFile: $0) }
+
+    var body: some View {
+        Group {
+            if let image = Self.sheet {
+                Image(uiImage: image).resizable()
+                    .frame(width: side * 3, height: side * 3)
+                    .offset(x: -side * CGFloat(piece.art % 3), y: -side * CGFloat(piece.art / 3))
+                    .frame(width: side, height: side, alignment: .topLeading)
+            } else {
+                Image(systemName: piece.level == "吉他" ? "guitars" : "pianokeys")
+                    .frame(width: side, height: side)
+                    .background(LakeColor.gold.opacity(0.22))
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: side * 0.2, style: .continuous))
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
     }
 }

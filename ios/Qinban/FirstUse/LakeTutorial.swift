@@ -12,6 +12,7 @@ struct LakeTutorial: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.scenePhase) private var phase
+    @Environment(\.verticalSizeClass) private var orientation
     @Environment(\.dynamicTypeSize) private var type
     @State private var page = 0
     @State private var pan: CGFloat = 0
@@ -25,7 +26,7 @@ struct LakeTutorial: View {
 
     var body: some View {
         GeometryReader { box in
-            let wide = box.size.width >= 740 && box.size.width > box.size.height * 0.85 && !type.isAccessibilitySize
+            let wide = (box.size.width >= 940 || (box.size.width >= 610 && orientation == .compact)) && !type.isAccessibilitySize
             let h = box.size.height
             let w = box.size.width
             let side = wide ? min(508, w * 0.51) : w
@@ -76,6 +77,7 @@ struct LakeTutorial: View {
         }
         .onChange(of: page) { current in
             journey.player.pause()
+            if current == 2 { journey.preparePractice(from: matches) }
             editing = false
             withAnimation(curve) { pan = CGFloat(current) * 0.5 }
         }
@@ -215,7 +217,9 @@ struct LakeTutorial: View {
 
     private var matches: [NativePiece] {
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return NativeLibrary.items.filter(journey.profile.interest.recommends)
+            let catalogue = NativeLibrary.items.filter(journey.profile.interest.recommends)
+            guard let chosen = journey.chosen else { return catalogue }
+            return [chosen] + catalogue.filter { $0 != chosen }
         }
         return NativeLibrary.search(text)
     }
@@ -278,9 +282,10 @@ struct LakeTutorial: View {
             }
             Button {
                 if page == 2 { journey.finishTutorial() }
+                else if page == 1 && matches.isEmpty { text = ""; go(0) }
                 else { go(page + 1) }
             } label: {
-                Text(["试试找谱", "练习这一首", "进入曲库"][page])
+                Text(page == 1 && matches.isEmpty ? "重新选曲" : ["试试找谱", "练习这一首", "进入曲库"][page])
             }
             .buttonStyle(LakeButton())
             .accessibilityIdentifier("tour.next")
@@ -306,7 +311,8 @@ struct PreviewRow: View {
         let selected = item.id == player.score?.id
         let active = selected && player.isPlaying
         Button(action: play) {
-            HStack(spacing: 15) {
+            HStack(spacing: 12) {
+                PieceCover(piece: item, side: compact ? 40 : 50)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(item.title).font(.song(compact ? 17 : 21)).lineLimit(2)
                     Text(item.shortComposer + " · " + item.level).font(.footnote)
