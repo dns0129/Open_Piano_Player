@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { Element } from "vexflow";
 import { fontsReady, renderNotation } from "../src/notation.js";
-import { planSystems } from "../lib/notation-layout.mjs";
+import { numberedColumns, planSystems } from "../lib/notation-layout.mjs";
 import {
   exportMusicXML,
   MUSICXML_DIVISIONS,
@@ -157,6 +157,354 @@ test("iPad keeps the selected first-page measure in view across keyboard and Spl
   });
 });
 
+test("four complete measures stay together even when a row contains dense accidentals", () => {
+  const score = sixteenths(19);
+  for (const width of [460, 730, 840, 1250]) {
+    for (const mode of ["staff", "numbered"]) {
+      const lines = planSystems(score, width, mode, {
+        measuresPerLine: 4,
+        numberedWidth: (i) => (i % 2 ? 770 : 350),
+      });
+      assert.deepEqual(
+        lines.map((line) => line.bars.length),
+        [4, 4, 4, 4, 3],
+      );
+      assert.deepEqual(
+        lines.flatMap((line) => line.bars.map((bar) => bar.index)),
+        Array.from({ length: 19 }, (_, i) => i),
+      );
+      for (const { bars, width } of lines) {
+        assert.ok(
+          bars.every((bar) => bar.width - bar.prefix >= bar.weight - 0.01),
+        );
+        assert.ok(
+          bars.at(-1).endX < width,
+          "the final barline must be on the paper",
+        );
+      }
+    }
+  }
+});
+
+test("dense iPad rows tighten gaps without dropping accidentals, dots or note targets", async () => {
+  const segments = [
+    { beat: 0, duration: 0.75, notes: [{ midi: 60 }] },
+    { beat: 0.75, duration: 0.25, notes: [{ midi: 61 }] },
+    { beat: 1, duration: 0.25, notes: [{ midi: 62 }] },
+  ];
+  const normal = numberedColumns(segments, 0);
+  const dense = numberedColumns(segments, 0, { compact: true });
+  assert.ok(dense.width < normal.width);
+  const bar = { x: 0, start: 0, length: 1.25, prefix: 0, width: dense.width };
+  assert.ok(dense.position(0.75, bar) - dense.position(0, bar) >= 37);
+  assert.ok(dense.position(1, bar) - dense.position(0.75, bar) >= 20);
+  await withDOM(730, async (host) => {
+    Object.assign(window, { innerWidth: 768, innerHeight: 1024 });
+    Object.defineProperty(host, "clientHeight", { value: 786 });
+    const score = sixteenths(4);
+    const renderer = renderNotation(host, score, {
+      mode: "numbered",
+      overflow: "scroll",
+      renderAll: true,
+      autoScroll: false,
+      onPageChange() {},
+    });
+    try {
+      const layout = () =>
+        Number(
+          host
+            .querySelector(".notation-system svg")
+            .getAttribute("viewBox")
+            .split(" ")[2],
+        );
+      const first = layout();
+      assert.equal(
+        host
+          .querySelector(".tall-digits .notation-pitch")
+          .getAttribute("font-size"),
+        "33",
+      );
+      assert.ok(
+        first < 1728,
+        "the row uses less width than 64 normally spaced digits",
+      );
+      const notes = () =>
+        host.querySelectorAll(".notation-hit:not([data-note-ids=''])").length;
+      assert.equal(notes(), 64);
+      renderer.setZoom(1.15);
+      assert.ok(!renderer.paged);
+      assert.equal(host.querySelector(".tall-digits"), null);
+      renderer.setZoom(1);
+      assert.equal(layout(), first);
+      assert.equal(notes(), 64);
+    } finally {
+      renderer.destroy();
+    }
+  });
+});
+
+test("short iPad pages give stacked digits more room without shifting taps or skipping bars", async () => {
+  const score = sixteenths(16);
+  score.notes = Array.from({ length: 16 }, (_, bar) =>
+    [48, 60, 64, 67, 72].map((midi) => ({
+      id: `bar-${bar}-${midi}`,
+      midi,
+      beat: bar * 4,
+      duration: 1,
+      hand: midi < 60 ? "left" : "right",
+    })),
+  ).flat();
+  await withDOM(905, async (host) => {
+    Object.assign(window, { innerWidth: 1194, innerHeight: 834 });
+    Object.defineProperty(host, "clientHeight", { value: 459 });
+    const selected = [];
+    const renderer = renderNotation(host, score, {
+      mode: "numbered",
+      overflow: "scroll",
+      onPageChange() {},
+      onSeek: (beat) => selected.push(beat),
+    });
+    try {
+      const rows = host.querySelectorAll(".large-digits");
+      assert.equal(rows.length, 4);
+      for (const row of rows) {
+        assert.equal(row.querySelectorAll(".notation-measure").length, 4);
+        const chord = row.querySelectorAll(
+          ".notation-measure:first-of-type .notation-pitch:not(.notation-rest)",
+        );
+        assert.ok(chord.length >= 5);
+        assert.ok(
+          [...chord].every((n) => n.getAttribute("font-size") === "32"),
+        );
+      }
+      host
+        .querySelector('[data-measure="15"] .notation-hit')
+        .dispatchEvent(new window.MouseEvent("click"));
+      assert.deepEqual(selected, [60]);
+      renderer.setZoom(1.15);
+      assert.equal(host.querySelector(".large-digits"), null);
+      renderer.setZoom(1);
+      assert.equal(host.querySelectorAll(".large-digits").length, 4);
+    } finally {
+      renderer.destroy();
+    }
+  });
+});
+
+test("iPad draws all four visible lines before delayed viewport notifications, without engraving the entire book", async () => {
+  await withDOM(800, async (host) => {
+    const before = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver = class {
+      observe() {}
+      disconnect() {}
+    };
+    Object.assign(window, { innerWidth: 834, innerHeight: 1194 });
+    Object.defineProperty(host, "clientHeight", { value: 948 });
+    const score = sixteenths(64);
+    score.notes = score.notes.filter((_, i) => i % 16 === 0);
+    let renderer;
+    try {
+      for (const mode of ["numbered", "staff"]) {
+        renderer = renderNotation(host, score, {
+          mode,
+          overflow: "scroll",
+          autoScroll: false,
+          onPageChange() {},
+        });
+        const engraved = () =>
+          [...host.querySelectorAll(".notation-page")].map(
+            (p) => p.querySelectorAll(".notation-measure").length,
+          );
+        assert.deepEqual(engraved(), [16, 0, 0, 0]);
+        renderer.restorePage(32);
+        assert.deepEqual(engraved(), [16, 0, 16, 0]);
+        renderer.destroy();
+        renderer = null;
+      }
+    } finally {
+      renderer?.destroy();
+      globalThis.IntersectionObserver = before;
+    }
+  });
+});
+
+test("iPad keeps an explicit turn during an interrupted animation and seeks before a same-frame redraw", async () => {
+  await withDOM(910, async (host) => {
+    const raf = globalThis.requestAnimationFrame;
+    let renderer;
+    try {
+      globalThis.requestAnimationFrame = () => 1;
+      Object.assign(window, { innerWidth: 1194, innerHeight: 834 });
+      Object.defineProperty(host, "clientHeight", {
+        value: 459,
+        writable: true,
+      });
+      const score = sixteenths(80);
+      score.notes = score.notes.filter((_, i) => i % 16 === 0);
+      renderer = renderNotation(host, score, {
+        mode: "numbered",
+        overflow: "scroll",
+        showHelp: false,
+        onPageChange() {},
+      });
+      renderer.restorePage(64);
+      // The first scroll event moves just a few pixels. The keyboard starts
+      // changing height before the native animation crosses a page midpoint.
+      host.scrollTo = ({ top, behavior }) => {
+        host.scrollTop = behavior === "smooth" ? host.scrollTop - 23 : top;
+        host.dispatchEvent(new window.Event("scroll"));
+      };
+      renderer.turnPage(-1);
+      assert.equal(renderer.firstPageMeasure, 48);
+      host.clientHeight = 596;
+      renderer.syncPageHeight();
+      assert.equal(host.scrollTop, 3 * 596);
+      // Switching notation immediately reads firstPageMeasure, before rAF.
+      renderer.setBeat(0, { reveal: true });
+      assert.equal(renderer.firstPageMeasure, 0);
+      assert.equal(host.scrollTop, 0);
+      renderer.setBeat(49 * 4, { reveal: true });
+      assert.equal(renderer.firstPageMeasure, 48);
+      assert.equal(host.scrollTop, 3 * 596);
+    } finally {
+      renderer?.destroy();
+      globalThis.requestAnimationFrame = raf;
+    }
+  });
+});
+
+test("iPad practice fits four systems, turns by 16 measures and keeps a short final page", async () => {
+  await withDOM(800, async (host) => {
+    const previous = {
+      ResizeObserver: globalThis.ResizeObserver,
+      requestAnimationFrame: globalThis.requestAnimationFrame,
+    };
+    let resize, renderer;
+    try {
+      globalThis.requestAnimationFrame = (callback) => {
+        callback();
+        return 1;
+      };
+      globalThis.ResizeObserver = class {
+        constructor(fn) {
+          resize = fn;
+        }
+        observe() {}
+        disconnect() {}
+      };
+      Object.assign(window, { innerWidth: 834, innerHeight: 1194 });
+      Object.defineProperty(host, "clientHeight", {
+        value: 948,
+        writable: true,
+      });
+      let smoothTarget = null;
+      host.scrollTo = ({ top, behavior }) => {
+        if (behavior === "smooth") smoothTarget = top;
+        host.scrollTop = top;
+        host.dispatchEvent(new window.Event("scroll"));
+      };
+      const score = sixteenths(33);
+      score.notes = score.notes.filter((_, i) => i % 16 === 0);
+      const pages = [];
+      renderer = renderNotation(host, score, {
+        overflow: "scroll",
+        mode: "numbered",
+        showHelp: false,
+        onPageChange: (index, count) => pages.push([index, count]),
+      });
+      const groups = () =>
+        [...host.querySelectorAll(".notation-page")].map((page) =>
+          [...page.querySelectorAll(".notation-system")].map(
+            (row) => row.querySelectorAll(".notation-measure").length,
+          ),
+        );
+      assert.deepEqual(groups(), [[4, 4, 4, 4], [4, 4, 4, 4], [1]]);
+      assert.equal(host.querySelector(".notation-row"), null);
+      renderer.setBeat(16 * 4);
+      assert.deepEqual(
+        [...host.querySelectorAll(".is-current")].map(
+          (bar) => bar.dataset.measure,
+        ),
+        ["16"],
+        "resuming on another page clears the initial highlight",
+      );
+      renderer.setBeat(0, { reveal: true });
+      renderer.turnPage(1);
+      assert.equal(host.scrollTop, 948);
+      assert.equal(smoothTarget, 948, "a stable page can turn smoothly");
+      smoothTarget = null;
+      assert.equal(host.querySelector(".is-current").dataset.measure, "0");
+      assert.deepEqual(pages.at(-1), [1, 3]);
+      Object.assign(window, { innerWidth: 1194, innerHeight: 834 });
+      host.clientHeight = 540;
+      host.clientWidth = 910;
+      resize();
+      // Turn the page while the panel is still resizing, before the
+      // debounced engraving pass. The visible paper is already shorter.
+      assert.equal(host.scrollTop, 540);
+      renderer.turnPage(1);
+      assert.equal(
+        host.scrollTop,
+        1080,
+        "use the new paper height immediately",
+      );
+      renderer.turnPage(-1);
+      assert.equal(host.scrollTop, 540);
+      assert.equal(
+        smoothTarget,
+        null,
+        "a resizing grid cannot animate to an obsolete pixel offset",
+      );
+      await new Promise((resolve) => setTimeout(resolve, 115));
+      assert.equal(
+        host.scrollTop,
+        540,
+        "a manual page turn is anchored to music, not pixels",
+      );
+      renderer.turnPage(1);
+      renderer.turnPage(1);
+      assert.equal(host.scrollTop, 1080, "do not turn past a partial page");
+      assert.deepEqual(pages.at(-1), [2, 3]);
+      // The browser can finish a snap a few pixels beyond the new page.
+      host.scrollTop += 9;
+      host.dispatchEvent(new window.Event("scrollend"));
+      assert.equal(
+        host.scrollTop,
+        1080,
+        "a completed snap leaves no partial row",
+      );
+      renderer.setBeat(0, { reveal: true });
+      assert.equal(host.scrollTop, 0);
+      renderer.setBeat(16 * 4, { reveal: true });
+      assert.equal(host.scrollTop, 540);
+      assert.equal(renderer.paged, true);
+      renderer.restorePage(32);
+      renderer.setZoom(1.15);
+      assert.equal(renderer.paged, false);
+      renderer.setZoom(1.3);
+      renderer.setZoom(1);
+      assert.equal(
+        host.scrollTop,
+        1080,
+        "zoom reset stays on the page being read",
+      );
+      renderer.setZoom(1.15);
+      renderer.setBeat(0, { reveal: true });
+      renderer.setZoom(1);
+      assert.equal(
+        host.scrollTop,
+        0,
+        "a deliberate seek supersedes the saved page",
+      );
+      assert.deepEqual(groups(), [[4, 4, 4, 4], [4, 4, 4, 4], [1]]);
+      assert.equal(host.querySelectorAll(".notation-measure").length, 33);
+    } finally {
+      renderer?.destroy();
+      Object.assign(globalThis, previous);
+    }
+  });
+});
+
 test("a phone-width practice score never shrinks a dense bar below the readable size; it scrolls sideways instead", async () => {
   await withDOM(360, async (host) => {
     const score = sixteenths(3);
@@ -255,6 +603,99 @@ test("staff layout keeps dense notes and fingerings inside the bar and partition
             cursor >= x && cursor <= last && cursor < right - 6,
             "the playhead and note belong to the same target",
           );
+        }
+      }
+    } finally {
+      renderer.destroy();
+    }
+  });
+});
+
+test("iPad reserves tall music-font metrics once and uses the available staff width", async () => {
+  await withDOM(900, async (host) => {
+    Object.assign(window, { innerWidth: 1194, innerHeight: 834 });
+    Object.defineProperty(host, "clientHeight", { value: 740 });
+    Object.defineProperty(window.HTMLElement.prototype, "clientHeight", {
+      get() {
+        return this.classList.contains("notation-system") ? 180 : 0;
+      },
+    });
+    let measured = 0;
+    window.SVGElement.prototype.getBBox = function () {
+      if (this.localName === "text" && this.textContent === "\uE050") {
+        measured++;
+        return { x: 0, y: -80, width: 24, height: 160 };
+      }
+      return { x: 0, y: -42, width: 900, height: 307 };
+    };
+    const score = sixteenths(16);
+    score.notes = score.notes.filter((_, i) => i % 16 === 0);
+    const renderer = renderNotation(host, score, {
+      mode: "staff",
+      overflow: "scroll",
+      autoScroll: false,
+      onPageChange() {},
+    });
+    try {
+      const svgs = [...host.querySelectorAll(".notation-page svg")];
+      assert.equal(svgs.length, 4);
+      assert.equal(measured, 1);
+      for (const svg of svgs) {
+        const [, top, width, height] = svg
+          .getAttribute("viewBox")
+          .split(" ")
+          .map(Number);
+        assert.ok(top <= -42 && top + height >= 265);
+        assert.ok(
+          (width / height) * 180 >= 900 * 0.97,
+          "the clef must not shrink the line into the middle of the page",
+        );
+      }
+    } finally {
+      renderer.destroy();
+    }
+  });
+});
+
+test("ledger lines and rests on opposite staves keep separate touch targets on a four-line page", async () => {
+  await withDOM(736, async (host) => {
+    Object.assign(window, { innerWidth: 768, innerHeight: 1024 });
+    Object.defineProperty(host, "clientHeight", { value: 786 });
+    const score = sixteenths(16);
+    score.notes = [
+      { id: "high", beat: 0, duration: 1, midi: 76, hand: "left" },
+      { id: "low", beat: 4, duration: 1, midi: 43, hand: "right" },
+    ];
+    let sought;
+    const renderer = renderNotation(host, score, {
+      mode: "staff",
+      overflow: "scroll",
+      renderAll: true,
+      autoScroll: false,
+      onPageChange() {},
+      onSeek(beat) {
+        sought = beat;
+      },
+    });
+    try {
+      const page = host.querySelector(".notation-page");
+      assert.equal(page.querySelectorAll(".notation-measure").length, 16);
+      const read = (el, attr) => Number(el.getAttribute(attr));
+      for (const beat of [0, 4]) {
+        const hit = (hand) =>
+          page.querySelector(
+            `.notation-hit[data-beat="${beat}"][data-hand="${hand}"]`,
+          );
+        const top = hit("right"),
+          bottom = hit("left");
+        assert.ok(
+          read(top, "y") + read(top, "height") <= read(bottom, "y"),
+          "each hand receives a separate tap",
+        );
+        for (const el of [top, bottom]) {
+          sought = undefined;
+          el.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+          assert.equal(sought, beat);
         }
       }
     } finally {

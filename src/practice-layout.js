@@ -29,7 +29,7 @@ export function practiceLayout(presentation, preferences = {}) {
 
 export function mountPracticeLayout(
   shell,
-  { storage, viewport = window } = {},
+  { storage, viewport = window, onPanelChange } = {},
 ) {
   let preferences;
   try {
@@ -128,6 +128,9 @@ export function mountPracticeLayout(
       /* Layout works in private/limited storage too. */
     }
     apply();
+    // With reduced motion the paper changes height in this same event.
+    // Keep it anchored even before the first ResizeObserver notification.
+    onPanelChange?.();
   }
   function setSidebar(open) {
     if (overlay) {

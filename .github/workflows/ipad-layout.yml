@@ -48,6 +48,20 @@ jobs:
         run: node --test --test-concurrency=2 tests/viewport.test.mjs tests/practice-layout.test.mjs tests/mobile-practice.test.mjs tests/notation-render.test.mjs
       - name: iPad touch and resize in Chromium
         run: node scripts/check-store-app.mjs --ipad
+      - name: Save the first layout measurements before running WebKit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipad-page-check
+          path: |
+            output/ipad-layout/chromium/report.json
+            output/ipad-layout/chromium/numbered-834x1194.png
+            output/ipad-layout/chromium/numbered-1194x834.png
+            output/ipad-layout/chromium/staff-first-834x1194.png
+            output/ipad-layout/chromium/staff-first-1194x834.png
+            output/ipad-layout/chromium/staff-keyboard-1194x834.png
+          if-no-files-found: warn
+          retention-days: 2
       - name: iPad touch and resize in WebKit
         if: ${{ !cancelled() && hashFiles('dist-hosted/commercial.html') != '' }}
         run: node scripts/check-store-app.mjs --ipad --webkit
@@ -56,6 +70,20 @@ jobs:
         run: |
           npm run build
           node scripts/check-ipad-local.mjs
+      - name: Save WebKit page geometry and representative scores
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipad-webkit-check
+          path: |
+            output/ipad-layout/webkit/report.json
+            output/ipad-layout/local/report.json
+            output/ipad-layout/webkit/numbered-834x1194.png
+            output/ipad-layout/webkit/staff-first-1194x834.png
+            output/ipad-layout/webkit/dense-numbered-834x1194.png
+            output/ipad-layout/webkit/short-numbered-834x1194.png
+          if-no-files-found: warn
+          retention-days: 2
       - name: Keep the tested browser bundles for local preview
         if: github.event_name == 'push' && success()
         uses: actions/upload-artifact@v4

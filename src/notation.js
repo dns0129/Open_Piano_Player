@@ -19,6 +19,7 @@ import {
   numberedColumns,
   numberedDuration,
   planSystems,
+  spaceSystem,
 } from "../lib/notation-layout.mjs";
 import { tonalityLabel } from "../lib/score-arrangement.mjs";
 import {
@@ -35,6 +36,15 @@ const ZOOM_MIN = 0.6,
 // A system may shrink this far to fit its row. Past that it keeps its size and
 // the row scrolls sideways, so a dense bar never becomes too small to read.
 const MIN_FIT = 0.8;
+const SYSTEMS_PER_PAGE = 4;
+const PAGE_GAP = 4;
+export function isTabletScoreWindow(viewport) {
+  return (
+    viewport.innerWidth >= 500 &&
+    viewport.innerWidth <= 1400 &&
+    viewport.innerHeight >= 500
+  );
+}
 export const clampNotationZoom = (value) =>
   Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Number(value) || 1));
 // Keep the awaitable interface used by renderers, tests and print. A visit
@@ -296,6 +306,11 @@ function renderSystems(container, score, options, derived) {
   container.replaceChildren(root);
   let systems = [],
     measures = [],
+    pageSize = 0,
+    pageCount = 0,
+    pageIndex = 0,
+    turningPage = false,
+    magnifiedAnchor = null,
     beatNow = 0,
     currentIndex = -1,
     destroyed = false,
@@ -311,6 +326,90 @@ function renderSystems(container, score, options, derived) {
     pinch = null,
     visibilityObserver;
   const paintQueue = new Set();
+  // Opt in only from the practice room. Editors, audio previews, phone-sized
+  // windows and print layouts keep their own line breaks. A manual magnification
+  // beyond 100% opens the continuous, larger-note view.
+  function tabletLineCount() {
+    if (
+      !scrollable ||
+      !options.onPageChange ||
+      zoom > 1 ||
+      !["numbered", "staff"].includes(mode) ||
+      !isTabletScoreWindow(window)
+    )
+      return 0;
+    return Math.round(4 / zoom);
+  }
+  // Grid tracks follow the live keyboard height immediately. measuredHeight
+  // is intentionally older until the expensive engraving pass runs.
+  function pageHeight() {
+    return container.clientHeight || measuredHeight;
+  }
+  function syncPageHeight() {
+    if (destroyed || !pageSize) return;
+    const height = pageHeight();
+    if (
+      !height ||
+      systemsHost.style.getPropertyValue("--notation-page-height") ===
+        height + "px"
+    )
+      return;
+    systemsHost.style.setProperty("--notation-page-height", height + "px");
+    container.scrollTop = pageIndex * height;
+  }
+  function visiblePage() {
+    return Math.max(
+      0,
+      Math.min(
+        pageCount - 1,
+        Math.round(container.scrollTop / Math.max(1, pageHeight())),
+      ),
+    );
+  }
+  // A resize discards the old SVGs. Replace the entire visible page in
+  // that same layout pass, even if WebKit delays IntersectionObserver.
+  // Neighbouring pages still use the one-system-per-frame prefetch queue.
+  function paintPage(index) {
+    const first = index * SYSTEMS_PER_PAGE;
+    for (let line = 0; line < SYSTEMS_PER_PAGE; line++)
+      paint(systems[first + line]);
+  }
+  function showPage(index, animate = false) {
+    const target = Math.max(0, Math.min(pageCount - 1, index));
+    paintPage(target);
+    syncPageHeight();
+    const top = target * pageHeight();
+    if (target !== pageIndex) {
+      pageIndex = target;
+      options.onPageChange(target, pageCount);
+    }
+    // A rotation may arrive before the first scroll event of a page turn.
+    // Anchor immediately and leave playback at its own position.
+    readingPosition = pageAnchor(target);
+    const interrupted = turningPage;
+    turningPage = false;
+    if (!interrupted && Math.abs(container.scrollTop - top) < 0.5) return;
+    // A native smooth scroll targets a fixed pixel offset. When the keyboard
+    // is folding, let its animation carry the page instead of racing it.
+    if (
+      animate &&
+      pageHeight() === measuredHeight &&
+      scrollBehavior() === "smooth"
+    ) {
+      turningPage = true;
+      container.scrollTo({ top, behavior: "smooth" });
+    } else container.scrollTop = top;
+  }
+  function settlePage() {
+    if (destroyed || !pageSize || pinch || pageHeight() !== measuredHeight)
+      return;
+    const target = turningPage ? pageIndex : visiblePage();
+    turningPage = false;
+    // A native snap interrupted by a panel resize can finish a few pixels
+    // off the grid. Correct only after scrolling ends, never during a swipe.
+    if (Math.abs(container.scrollTop - target * measuredHeight) > 1)
+      showPage(target);
+  }
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   // A reader who scrolls by hand keeps their place for a moment, instead of
   // being pulled back to the playing bar.
@@ -321,14 +420,17 @@ function renderSystems(container, score, options, derived) {
   const segments =
     mode === "roll" ? null : (derived.segments ??= createSegmentReader(score));
 
-  const columnCache = (derived.columns ??= new Map());
-  function columns(index) {
+  function columns(index, compact = false) {
+    const columnCache = compact
+      ? (derived.compactColumns ??= new Map())
+      : (derived.columns ??= new Map());
     if (!columnCache.has(index))
       columnCache.set(
         index,
         numberedColumns(
           numberedHands.flatMap((hand) => segments(index, hand)),
           scoreKeySignature(score, index),
+          { compact },
         ),
       );
     return columnCache.get(index);
@@ -418,6 +520,32 @@ function renderSystems(container, score, options, derived) {
     finish();
     return lifts;
   }
+  function staffDistance(system, minimum) {
+    // In staff spaces, the treble's bottom line is E4 and the bass's top
+    // line is A3. Allow for ledger lines and for rests near either centre.
+    // Work per bar: extremes in different measures cannot meet.
+    let distance = minimum;
+    for (const { index } of system.bars) {
+      const key = scoreKeySignature(score, index);
+      const extension = (hand, direction) => {
+        let extent = -15;
+        for (const event of segments(index, hand))
+          for (const note of event.notes) {
+            const pitch = numberedPitch(note.midi, key, note.pitch);
+            const stepsFromC = pitch.octave * 7 + pitch.degree - 1;
+            extent = Math.max(extent, 5 * (2 + direction * stepsFromC));
+          }
+        return extent;
+      };
+      // Each stave spans 40 units. Two note centres need 43 units of
+      // separation for their hit rectangles and a small gap between them.
+      distance = Math.max(
+        distance,
+        40 + extension("right", -1) + extension("left", 1) + 45,
+      );
+    }
+    return distance;
+  }
   function systemDimensions(system) {
     if (mode === "roll") {
       const start = system.bars[0].start,
@@ -490,10 +618,28 @@ function renderSystems(container, score, options, derived) {
         Math.ceil((43 - Math.min(43, ...lower.map((n) => n.midi))) / 12) * 36,
       );
     const effectExtra = hasEffects ? 22 : 0;
+    if (pageSize) {
+      // VexFlow includes four staff spaces above each stave. In a fixed
+      // four-system page keep those spaces, trim outer margins and reserve
+      // the actual ledger-line distance rather than rounding up an octave.
+      const above =
+        Math.max(0, Math.max(77, ...upper.map((n) => n.midi)) - 77) * 3 +
+        effectExtra;
+      const below =
+        Math.max(0, 43 - Math.min(43, ...lower.map((n) => n.midi))) * 3;
+      const distance = staffDistance(system, 97);
+      return {
+        topY: 15 + above,
+        bottomY: 15 + above + distance,
+        height: 122 + distance + above + below,
+      };
+    }
+    const distance =
+      scrollable && !options.editGrid ? staffDistance(system, 109) : 109;
     return {
       topY: 28 + topExtra + effectExtra,
-      bottomY: 137 + topExtra + effectExtra,
-      height: 243 + topExtra + bottomExtra + effectExtra,
+      bottomY: 28 + distance + topExtra + effectExtra,
+      height: 134 + distance + topExtra + bottomExtra + effectExtra,
     };
   }
 
@@ -861,12 +1007,51 @@ function renderSystems(container, score, options, derived) {
         .draw();
     }
   }
+  function fitStaffToPage(system) {
+    const slotHeight = system.host.clientHeight;
+    if (!slotHeight) return;
+    if (derived.musicFontPadding === undefined) {
+      // Some WebKit versions include Bravura's entire font ascent and
+      // descent in text bounds. Measure the 30pt clef in the actual engine.
+      const probe = svgElement("svg", { "aria-hidden": true });
+      const clef = svgElement(
+        "text",
+        { "font-family": "Bravura", "font-size": "30pt" },
+        "\uE050",
+      );
+      probe.append(clef);
+      system.host.append(probe);
+      try {
+        // 30pt = 40 CSS px, with 90% ascent and descent in our font face.
+        const normal = 40 * 1.8;
+        derived.musicFontPadding = Math.max(
+          0,
+          (clef.getBBox?.().height ?? normal) - normal,
+        );
+      } finally {
+        probe.remove();
+      }
+    }
+    if (!derived.musicFontPadding) return;
+    const width =
+      (system.viewWidth *
+        (system.dimensions.height + derived.musicFontPadding)) /
+      slotHeight;
+    const count = pageSize / SYSTEMS_PER_PAGE;
+    const prefix = system.bars[0].prefix + 32;
+    const required = prefix + ((width - prefix) * system.bars.length) / count;
+    if (required > system.width) spaceSystem(system, required, 16);
+  }
   function drawStaff(system) {
     const { Renderer, Stave, Barline, Formatter, StaveConnector } = staff;
     const { topY, bottomY, height } = system.dimensions;
+    if (pageSize) fitStaffToPage(system);
     const renderer = new Renderer(system.host, Renderer.Backends.SVG);
-    renderer.resize(system.width, height);
     const context = renderer.getContext();
+    // SVGContext.resize also writes absolute dimensions onto the host and
+    // the SVG. A paged stave must fit the grid even during its first paint.
+    if (pageSize) context.setViewBox(0, 0, system.width, height);
+    else renderer.resize(system.width, height);
     context.setFillStyle("#283b34");
     context.setStrokeStyle("#46534b");
     system.editBars = [];
@@ -1183,6 +1368,19 @@ function renderSystems(container, score, options, derived) {
       class: "notation-cursor",
     });
     svg.insertBefore(system.cursor, svg.firstChild);
+    if (pageSize && typeof svg.getBBox === "function") {
+      // Stems, slurs, accidentals and music-font metrics can extend past
+      // the planned stave. Fit the engraved ink, not just its nominal box.
+      const ink = svg.getBBox();
+      const left = Math.min(0, Math.floor(ink.x) - 1);
+      const top = Math.min(0, Math.floor(ink.y) - 1);
+      const right = Math.max(system.width, Math.ceil(ink.x + ink.width) + 1);
+      const bottom = Math.max(height, Math.ceil(ink.y + ink.height) + 1);
+      svg.setAttribute(
+        "viewBox",
+        `${left} ${top} ${right - left} ${bottom - top}`,
+      );
+    }
     if (options.editGrid)
       options.onEditLayout?.({
         svg,
@@ -1231,6 +1429,17 @@ function renderSystems(container, score, options, derived) {
   }
   function drawNumbered(system) {
     const { rows, baselines, height } = system.dimensions;
+    const rise = system.tallDigits ? 8 : 0;
+    // Fast runs need a narrow face. In short windows with ordinary columns
+    // we can use both the side bearings and the clearance above each digit.
+    // Keep the original tie, beam and touch positions across keyboard folds.
+    const enlarged = system.enlargeDigits;
+    const digitRise = enlarged ? 3 : rise;
+    const digitStyle = system.tallDigits
+      ? { "font-size": 33, textLength: 16, lengthAdjust: "spacingAndGlyphs" }
+      : enlarged
+        ? { "font-size": 32, textLength: 18, lengthAdjust: "spacingAndGlyphs" }
+        : { "font-size": 25 };
     const svg = svgElement("svg", {
       viewBox: `0 0 ${system.width} ${height}`,
       "aria-label": `第 ${system.firstMeasure + 1} 至 ${system.lastMeasure + 1} 小节${numberedHands.length === 1 ? handLabel(numberedHands[0]) : "双手"}简谱`,
@@ -1258,7 +1467,7 @@ function renderSystems(container, score, options, derived) {
             "1 = C",
           ),
         );
-      const spacing = columns(info.index);
+      const spacing = columns(info.index, system.compactColumns);
       const xAtBeat = (beat) => spacing.position(beat, info);
       const anchors = new Map([[info.start, xAtBeat(info.start)]]);
       for (const [row, hand] of numberedHands.entries()) {
@@ -1268,7 +1477,7 @@ function renderSystems(container, score, options, derived) {
           svgElement("line", {
             x1: info.endX,
             x2: info.endX,
-            y1: baseline - chordHeight - 30,
+            y1: baseline - chordHeight - 30 - rise,
             y2: baseline + 19,
             class: "notation-barline",
           }),
@@ -1336,9 +1545,9 @@ function renderSystems(container, score, options, derived) {
                 class: "notation-note-glow",
                 "data-hand": hand,
                 x: x - 14,
-                y: baseY - stack - 28,
+                y: baseY - stack - 28 - rise,
                 width: 28,
-                height: stack + 42,
+                height: stack + 42 + rise,
                 rx: 10,
                 visibility: "hidden",
               })
@@ -1346,9 +1555,9 @@ function renderSystems(container, score, options, derived) {
           if (glow) group.append(glow);
           const hit = svgElement("rect", {
             x: edge(partIndex),
-            y: baseY - stack - 32,
+            y: baseY - stack - 32 - rise,
             width: edge(partIndex + 1) - edge(partIndex),
-            height: stack + lift + 57,
+            height: stack + lift + 57 + rise,
             rx: 4,
           });
           group.append(hit);
@@ -1381,9 +1590,9 @@ function renderSystems(container, score, options, derived) {
                 "text",
                 {
                   x,
-                  y,
+                  y: enlarged ? y + 1 : y,
                   class: `notation-pitch${note ? "" : " notation-rest"}`,
-                  "font-size": 25,
+                  ...digitStyle,
                   "text-anchor": "middle",
                 },
                 p ? String(p.degree) : "0",
@@ -1395,8 +1604,8 @@ function renderSystems(container, score, options, derived) {
                 svgElement(
                   "text",
                   {
-                    x: x + 10,
-                    y: y - 23,
+                    x: x + (enlarged ? 12 : 10),
+                    y: y - 23 - digitRise,
                     "text-anchor": "middle",
                     class: "notation-fingering",
                     "font-family": "Arial,sans-serif",
@@ -1416,10 +1625,10 @@ function renderSystems(container, score, options, derived) {
                 svgElement(
                   "text",
                   {
-                    x: x - 8,
-                    y: y - 6,
+                    x: x - (enlarged ? 10 : 8),
+                    y: y - 6 - digitRise / 2,
                     "text-anchor": "end",
-                    "font-size": 16,
+                    "font-size": enlarged ? 19 : 16,
                     class: "notation-pitch",
                   },
                   symbol(p.accidental),
@@ -1433,9 +1642,9 @@ function renderSystems(container, score, options, derived) {
                     cx: x,
                     cy:
                       p.octave > 0
-                        ? y - 24 - k * 5
+                        ? y - 24 - digitRise - k * 5
                         : y + 7 + underlineCount * 4 + k * 5,
-                    r: 1.45,
+                    r: digitRise ? 1.95 : 1.45,
                     fill: "#263b35",
                     "pointer-events": "none",
                   }),
@@ -1451,7 +1660,7 @@ function renderSystems(container, score, options, derived) {
                 y1: y + 4 + k * 4,
                 y2: y + 4 + k * 4,
                 stroke: "#263b35",
-                "stroke-width": 1.5,
+                "stroke-width": digitRise ? 2 : 1.5,
                 "pointer-events": "none",
               });
               beams[j].push(line);
@@ -1466,7 +1675,7 @@ function renderSystems(container, score, options, derived) {
                         ((written.length - 1) * segment.duration) /
                           engraving.printedBeats,
                     ) +
-                    13 +
+                    (enlarged ? 14 : 13) +
                     dot * 5,
                   cy: y - 8,
                   r: 1.8,
@@ -1488,7 +1697,7 @@ function renderSystems(container, score, options, derived) {
                     class: note
                       ? "notation-pitch"
                       : "notation-pitch notation-rest",
-                    "font-size": note ? 18 : 25,
+                    ...(note ? { "font-size": 18 } : digitStyle),
                     "text-anchor": "middle",
                   },
                   note ? "—" : "0",
@@ -1509,7 +1718,7 @@ function renderSystems(container, score, options, derived) {
                   midiName(note.midi, key < 0),
                 ),
               );
-            if (note) event.pitches.push({ ...note, y });
+            if (note) event.pitches.push({ ...note, y: y - rise });
           });
           previous = {
             beat: segment.beat,
@@ -1525,7 +1734,7 @@ function renderSystems(container, score, options, derived) {
             actual === 3 && normal === 2 ? "3" : `${actual}:${normal}`;
           const first = measureEvents[indices[0]],
             last = measureEvents[indices.at(-1)],
-            y = baseline - chordHeight - 39 - level * 17;
+            y = baseline - chordHeight - 39 - rise - level * 17;
           const bracket = svgElement("g", {
             class: "notation-tuplet",
             "aria-label": `${actual}比${normal}连音，可含音符与休止符`,
@@ -1803,8 +2012,18 @@ function renderSystems(container, score, options, derived) {
   // Remember the reader's place *before* the width changes. By the time the
   // resize observer fires, SVGs have already stretched to the new paper, and
   // the old scroll offset may now point at a completely different measure.
+  function pageAnchor(page) {
+    if (currentIndex >= 0 && Math.floor(currentIndex / pageSize) === page)
+      return currentIndex === 0
+        ? { start: true }
+        : { measure: currentIndex, center: 0.5 };
+    return page === 0
+      ? { start: true }
+      : { measure: page * pageSize, ratio: 0 };
+  }
   function captureAnchor() {
     if (!systems.length || !container.getBoundingClientRect) return null;
+    if (pageSize) return pageAnchor(turningPage ? pageIndex : visiblePage());
     const atStart = container.scrollTop <= 0;
     if (atStart && currentIndex <= 0) return { start: true };
     const { top, bottom, height } = container.getBoundingClientRect();
@@ -1836,10 +2055,31 @@ function renderSystems(container, score, options, derived) {
     };
   }
   function rememberPosition() {
-    if (!destroyed && !pinch && measuredWidth === container.clientWidth)
-      readingPosition = captureAnchor();
+    if (
+      destroyed ||
+      pinch ||
+      measuredWidth !== container.clientWidth ||
+      (pageSize && measuredHeight !== container.clientHeight)
+    )
+      return;
+    // Keep the destination through intermediate scroll events. On WebKit
+    // the first event can precede the keyboard's first resize notification.
+    if (pageSize && turningPage) {
+      if (Math.abs(container.scrollTop - pageIndex * measuredHeight) > 1)
+        return;
+      turningPage = false;
+    }
+    if (pageSize && pageIndex !== visiblePage()) {
+      pageIndex = visiblePage();
+      options.onPageChange(pageIndex, pageCount);
+    }
+    readingPosition = captureAnchor();
   }
   function restoreAnchor(anchor) {
+    if (pageSize) {
+      showPage(Math.floor((anchor?.measure ?? 0) / pageSize));
+      return;
+    }
     if (anchor?.start) {
       container.scrollTop = 0;
       return;
@@ -1893,6 +2133,7 @@ function renderSystems(container, score, options, derived) {
   }
   function sizeSystem(system) {
     const { host } = system;
+    if (pageSize) return;
     host.style.aspectRatio = `${system.width} / ${system.dimensions.height}`;
     if (!scrollable || layoutWidth / system.width >= MIN_FIT) return;
     system.displayWidth = Math.ceil(system.width * MIN_FIT * zoom);
@@ -1909,8 +2150,19 @@ function renderSystems(container, score, options, derived) {
     if (destroyed) return;
     visibilityObserver?.disconnect();
     paintQueue.clear();
+    const perLine = tabletLineCount();
+    turningPage = false;
+    pageSize = perLine * SYSTEMS_PER_PAGE;
+    pageCount = pageSize ? Math.ceil(measureCount / pageSize) : 0;
+    pageIndex = Math.max(0, Math.min(pageIndex, pageCount - 1));
+    options.onPageChange?.(pageIndex, pageCount);
     measuredWidth = container.clientWidth || 0;
     measuredHeight = container.clientHeight || 0;
+    if (pageSize)
+      systemsHost.style.setProperty(
+        "--notation-page-height",
+        measuredHeight + "px",
+      );
     const available = scrollable
       ? contentWidth()
       : Math.max(240, Math.floor(container.clientWidth || 800));
@@ -1919,8 +2171,9 @@ function renderSystems(container, score, options, derived) {
       ? Math.max(240, Math.floor(available / zoom))
       : available;
     systems = planSystems(score, layoutWidth, mode, {
-      compact: scrollable && layoutWidth < 560,
+      compact: scrollable && (layoutWidth < 560 || !!pageSize),
       numberedWidth: (index) => columns(index).width,
+      measuresPerLine: perLine,
     });
     measures = [];
     systemsHost.replaceChildren();
@@ -1949,6 +2202,9 @@ function renderSystems(container, score, options, derived) {
         system.dimensions = { height: mode === "staff" ? 243 : 230 };
         system.layoutError = error;
       }
+    }
+    let page, pageWidth;
+    for (const system of systems) {
       // Reserve the real SVG ratio before lazy drawing. Otherwise ledger lines
       // and chords change earlier systems' heights after following a later bar.
       const host = document.createElement("div");
@@ -1962,7 +2218,84 @@ function renderSystems(container, score, options, derived) {
       system.row = null;
       system.rowTarget = 0;
       system.viewWidth = available;
-      systemsHost.append(host);
+      if (pageSize) {
+        if (system.index % SYSTEMS_PER_PAGE === 0) {
+          const number = Math.floor(system.index / SYSTEMS_PER_PAGE);
+          page = document.createElement("div");
+          page.className = "notation-page";
+          page.dataset.page = number;
+          page.setAttribute("role", "group");
+          page.setAttribute(
+            "aria-label",
+            `第 ${number + 1} 页，第 ${number * pageSize + 1} 至 ${Math.min(measureCount, (number + 1) * pageSize)} 小节`,
+          );
+          page.style.gap = page.style.paddingBlock = PAGE_GAP + "px";
+          // Extra chord voices and ledger lines need vertical room. Share a
+          // single scale across the page so a tall system keeps its note size.
+          const heights = Array.from(
+            { length: SYSTEMS_PER_PAGE },
+            (_, offset) =>
+              systems[system.index + offset]?.dimensions.height ??
+              (mode === "staff" ? 219 : numberedHands.length > 1 ? 169 : 100),
+          );
+          const musicHeight = Math.max(
+            1,
+            measuredHeight - PAGE_GAP * (SYSTEMS_PER_PAGE + 1),
+          );
+          pageWidth = Math.max(
+            layoutWidth,
+            Math.ceil(
+              (available * heights.reduce((a, b) => a + b, 0)) / musicHeight,
+            ),
+          );
+          page.style.gridTemplateRows = heights
+            .map((h) => `minmax(0, ${h}fr)`)
+            .join(" ");
+          systemsHost.append(page);
+        }
+        // Keep a short closing line left aligned, with the same allowance
+        // for its clef / hand labels as a full line.
+        const margin = mode === "numbered" ? 8 : 16;
+        const prefix = system.bars[0].prefix + 2 * margin;
+        const width =
+          prefix + ((pageWidth - prefix) * system.bars.length) / perLine;
+        if (mode === "numbered" && system.width > pageWidth) {
+          system.compactColumns = true;
+          for (const bar of system.bars)
+            bar.weight = columns(bar.index, true).width;
+        }
+        spaceSystem(system, width, margin);
+        // At less than half scale the 25-unit digits would drop below
+        // 12.5 CSS px. Only use wider glyphs with the full inter-note gap.
+        if (
+          mode === "numbered" &&
+          !system.compactColumns &&
+          pageWidth > available * 2
+        ) {
+          system.enlargeDigits = true;
+          host.classList.add("large-digits");
+        }
+        // The tightest single-note runs can have more than 90 onsets per
+        // line. Use spare vertical room, retaining the original x positions.
+        if (
+          system.compactColumns &&
+          system.width > Math.max(pageWidth * 1.4, available * 1.75) &&
+          !hasEffects &&
+          !showNoteNames &&
+          system.dimensions.rows.every((row) => !row.chordHeight)
+        ) {
+          system.tallDigits = true;
+          host.classList.add("tall-digits");
+          const dimensions = system.dimensions;
+          dimensions.baselines = dimensions.baselines.map(
+            (y, i) => y + 16 + i * 32,
+          );
+          dimensions.height += 24 + (dimensions.rows.length - 1) * 32;
+        }
+        if (system.width < pageWidth)
+          host.style.width = `${(100 * system.width) / pageWidth}%`;
+        page.append(host);
+      } else systemsHost.append(host);
       sizeSystem(system);
       for (const info of system.bars) {
         info.system = system;
@@ -1973,12 +2306,13 @@ function renderSystems(container, score, options, derived) {
       }
       if (
         options.renderAll ||
-        system.index < (scrollable ? 1 : 3) ||
+        (!pageSize && system.index < (scrollable ? 1 : 3)) ||
         !visibilityObserver
       )
         paint(system);
       else visibilityObserver.observe(host);
     }
+    if (pageSize) paintPage(pageIndex);
     const index = Math.min(measureCount - 1, scoreMeasureIndex(score, beatNow));
     paint(measures[index]?.system);
     update(measures[index]?.system);
@@ -1990,7 +2324,11 @@ function renderSystems(container, score, options, derived) {
   }
   function relayout() {
     const anchor = scrollable ? (readingPosition ?? captureAnchor()) : null;
-    if (Math.abs(container.clientWidth - measuredWidth) >= 8) {
+    if (
+      Math.abs(container.clientWidth - measuredWidth) >= 8 ||
+      tabletLineCount() * SYSTEMS_PER_PAGE !== pageSize ||
+      (pageSize && measuredHeight !== container.clientHeight)
+    ) {
       rebuild();
       restoreAnchor(anchor);
     } else {
@@ -2014,6 +2352,11 @@ function renderSystems(container, score, options, derived) {
       // Look the bar up again: a rebuild may have replaced its system.
       const info = measures[followIndex];
       if (destroyed || !info || followHeld()) return;
+      if (pageSize) {
+        const next = Math.floor(info.index / pageSize);
+        if (pageIndex !== next || next !== visiblePage()) showPage(next);
+        return;
+      }
       const bounds = info.system.host.getBoundingClientRect(),
         viewport = container.getBoundingClientRect();
       if (
@@ -2044,6 +2387,7 @@ function renderSystems(container, score, options, derived) {
       .then(() => {
         status.remove();
         root.removeAttribute("aria-busy");
+        if (!destroyed && pageSize) paintPage(pageIndex);
         if (!destroyed)
           for (const system of systems)
             if (system.pending) {
@@ -2087,11 +2431,16 @@ function renderSystems(container, score, options, derived) {
     typeof ResizeObserver !== "undefined"
       ? new ResizeObserver(() => {
           clearTimeout(resizeTimer);
+          // Resize all four cells together during the piano's opening
+          // animation. Re-engrave only after the panel has settled.
+          syncPageHeight();
           if (
             destroyed ||
-            (Math.abs(container.clientWidth - measuredWidth) < 8 &&
+            (tabletLineCount() * SYSTEMS_PER_PAGE === pageSize &&
+              Math.abs(container.clientWidth - measuredWidth) < 8 &&
               (!scrollable ||
-                Math.abs(container.clientHeight - measuredHeight) < 8))
+                Math.abs(container.clientHeight - measuredHeight) <
+                  (pageSize ? 1 : 8)))
           )
             return;
           // Let the sidebar finish moving before re-engraving the paper.
@@ -2107,7 +2456,15 @@ function renderSystems(container, score, options, derived) {
   function setZoom(value, notify = false) {
     const next = Math.round(clampNotationZoom(value) * 100) / 100;
     if (destroyed || !scrollable || Math.abs(next - zoom) < 0.001) return zoom;
-    const anchor = captureAnchor();
+    cancelAnimationFrame(scrollFrame);
+    let anchor = captureAnchor();
+    // Magnification reflows lines across page boundaries. Keep the original
+    // page until the reader deliberately moves through the enlarged score.
+    if (pageSize && next > 1) magnifiedAnchor = anchor;
+    if (next <= 1 && magnifiedAnchor) {
+      anchor = magnifiedAnchor;
+      magnifiedAnchor = null;
+    }
     zoom = next;
     rebuild();
     restoreAnchor(anchor);
@@ -2134,6 +2491,7 @@ function renderSystems(container, score, options, derived) {
   // Holds are timed, never a "finger is down" flag: a touch that ends on an
   // element a new layout has removed sends no touchend this far up.
   const onTouchStart = (event) => {
+    turningPage = false;
     holdFollow(3500);
     if (pinch?.done) endPinch(true);
     if (event.touches.length === 2) {
@@ -2145,6 +2503,7 @@ function renderSystems(container, score, options, derived) {
   };
   const onTouchMove = (event) => {
     holdFollow(3500);
+    if (!pinch && event.touches.length === 1) magnifiedAnchor = null;
     if (!pinch || pinch.done || event.touches.length !== 2) return;
     if (event.cancelable) event.preventDefault();
     pinch.ratio = Math.max(
@@ -2161,12 +2520,17 @@ function renderSystems(container, score, options, derived) {
     if (event.touches.length) pinch.done = true;
     else endPinch(event.type !== "touchcancel" || pinch.done);
   };
-  const onWheel = () => holdFollow(2500);
+  const onWheel = () => {
+    turningPage = false;
+    magnifiedAnchor = null;
+    holdFollow(2500);
+  };
   // Safari's own pinch events would zoom the page under the score.
   const onGesture = (event) => event.preventDefault();
   const listeners = scrollable
     ? [
         ["scroll", rememberPosition, { passive: true }],
+        ["scrollend", settlePage, { passive: true }],
         ["touchstart", onTouchStart, { passive: true }],
         ["touchmove", onTouchMove, { passive: false }],
         ["touchend", onTouchEnd, { passive: true }],
@@ -2180,13 +2544,30 @@ function renderSystems(container, score, options, derived) {
     container.addEventListener(type, handler, config);
   return {
     setZoom,
+    syncPageHeight,
+    get paged() {
+      return !!pageSize;
+    },
+    get firstPageMeasure() {
+      return pageSize ? pageIndex * pageSize : undefined;
+    },
+    restorePage(measure) {
+      if (!pageSize || !Number.isInteger(measure) || destroyed) return;
+      cancelAnimationFrame(scrollFrame);
+      showPage(Math.floor(measure / pageSize));
+    },
     get zoom() {
       return zoom;
     },
     /** Scroll one screen of music, as a page-turn pedal or key expects. */
     turnPage(direction) {
       if (destroyed) return;
+      magnifiedAnchor = null;
       holdFollow(4000);
+      if (pageSize) {
+        showPage(pageIndex + Math.sign(direction), true);
+        return;
+      }
       container.scrollBy({
         top: direction * Math.max(120, container.clientHeight * 0.82),
         behavior: scrollBehavior(),
@@ -2210,14 +2591,30 @@ function renderSystems(container, score, options, derived) {
           measureCount - 1,
           scoreMeasureIndex(score, beatNow),
         ),
-        previous = measures[currentIndex],
+        // Before the first explicit seek, rebuild has painted beat zero.
+        previous = measures[Math.max(0, currentIndex)],
         info = measures[index];
       if (previous && previous.system !== info.system) update(previous.system);
       paint(info.system);
       update(info.system);
       if (reveal) followHold = 0;
       const moved = reveal || index !== currentIndex;
+      if (
+        magnifiedAnchor &&
+        (reveal || (moved && options.autoScroll !== false && !followHeld()))
+      )
+        magnifiedAnchor = { measure: index, center: 0.5 };
       currentIndex = index;
+      if (reveal && pageSize && options.autoScroll !== false) {
+        // A mode switch in the same frame reads firstPageMeasure immediately.
+        // Commit an explicit seek before the old renderer can be destroyed.
+        cancelAnimationFrame(scrollFrame);
+        const target = Math.floor(index / pageSize);
+        if (turningPage || target !== pageIndex || target !== visiblePage())
+          showPage(target);
+        else readingPosition = pageAnchor(target);
+        return;
+      }
       if (moved && options.autoScroll !== false) {
         if (scrollable) rememberPosition();
         follow(info);

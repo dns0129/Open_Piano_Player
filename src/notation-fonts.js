@@ -43,7 +43,13 @@ export async function loadMusicFonts() {
   )
     return;
   const [music] = await Promise.allSettled([
-    loadFace("Bravura", "Bravura", { display: "block" }),
+    // Bravura's full font box spans many octaves. Keep the SVG text box
+    // close to the staff, preserving the glyph outlines and their baselines.
+    loadFace("Bravura", "Bravura", {
+      display: "block",
+      ascentOverride: "90%",
+      descentOverride: "90%",
+    }),
     loadFace("Academico", "Academico", { display: "swap" }),
     loadFace("AcademicoBold", "Academico", { display: "swap", weight: "bold" }),
   ]);
