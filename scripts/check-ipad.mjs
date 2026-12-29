@@ -238,22 +238,23 @@ async function checkMovingKeyboard(page, shot, mode) {
   const position = await page.inputValue("#seek");
   await page.emulateMedia({ reducedMotion: "no-preference" });
   try {
-    // Allow the grid to start folding, but turn before it finishes. Checking
-    // after the transition catches a stale smooth-scroll destination.
+    // Turn forward during a fold. Turn back immediately, before WebKit's
+    // first resize notification. Both must land on exact page boundaries.
     for (const direction of [1, -1]) {
       await page.tap(keyboard);
       assert.equal(
         await page.getAttribute(keyboard, "aria-expanded"),
         String(direction === 1),
       );
-      await page.evaluate(
-        () =>
-          new Promise((done) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => done())),
-          ),
-      );
-      if (direction === 1) await page.tap('[data-page-step="1"]');
-      else await page.keyboard.press("PageUp");
+      if (direction === 1) {
+        await page.evaluate(
+          () =>
+            new Promise((done) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => done())),
+            ),
+        );
+        await page.tap('[data-page-step="1"]');
+      } else await page.keyboard.press("PageUp");
       await page.waitForTimeout(600);
       await shot(
         mode + (direction === 1 ? "-opening-keyboard" : "-closing-keyboard"),
@@ -689,8 +690,13 @@ export async function checkIPad(page, engine, sample) {
     await windowSize(507, 768);
     await shot("numbered-middle", true, 49);
     await windowSize(834, 1194);
-    await page.tap("#restart");
-    await page.tap('.notation-switch [data-mode="staff"]');
+    // Match a fast scrub followed by a notation switch within one frame.
+    await page.evaluate(() => {
+      const seek = document.getElementById("seek");
+      seek.value = "0";
+      seek.dispatchEvent(new Event("input", { bubbles: true }));
+      document.querySelector('.notation-switch [data-mode="staff"]').click();
+    });
     scoreMode = "staff";
     await visible("#notation [data-mode=staff] svg");
     for (const [w, h] of sizes) {

@@ -1006,7 +1006,8 @@ function bindPractice() {
 function restartPractice() {
   player.stop();
   updateFrame(0, []);
-  $("#notation")?.scrollTo({ top: 0, behavior: "instant" });
+  if (state.renderer?.paged) state.renderer.restorePage(0);
+  else $("#notation")?.scrollTo({ top: 0, behavior: "instant" });
   rememberPractice();
 }
 function revealPracticePosition() {

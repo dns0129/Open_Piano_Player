@@ -280,6 +280,51 @@ test("iPad draws all four visible lines before delayed viewport notifications, w
   });
 });
 
+test("iPad keeps an explicit turn during an interrupted animation and seeks before a same-frame redraw", async () => {
+  await withDOM(910, async (host) => {
+    const raf = globalThis.requestAnimationFrame;
+    let renderer;
+    try {
+      globalThis.requestAnimationFrame = () => 1;
+      Object.assign(window, { innerWidth: 1194, innerHeight: 834 });
+      Object.defineProperty(host, "clientHeight", {
+        value: 459,
+        writable: true,
+      });
+      const score = sixteenths(80);
+      score.notes = score.notes.filter((_, i) => i % 16 === 0);
+      renderer = renderNotation(host, score, {
+        mode: "numbered",
+        overflow: "scroll",
+        showHelp: false,
+        onPageChange() {},
+      });
+      renderer.restorePage(64);
+      // The first scroll event moves just a few pixels. The keyboard starts
+      // changing height before the native animation crosses a page midpoint.
+      host.scrollTo = ({ top, behavior }) => {
+        host.scrollTop = behavior === "smooth" ? host.scrollTop - 23 : top;
+        host.dispatchEvent(new window.Event("scroll"));
+      };
+      renderer.turnPage(-1);
+      assert.equal(renderer.firstPageMeasure, 48);
+      host.clientHeight = 596;
+      renderer.syncPageHeight();
+      assert.equal(host.scrollTop, 3 * 596);
+      // Switching notation immediately reads firstPageMeasure, before rAF.
+      renderer.setBeat(0, { reveal: true });
+      assert.equal(renderer.firstPageMeasure, 0);
+      assert.equal(host.scrollTop, 0);
+      renderer.setBeat(49 * 4, { reveal: true });
+      assert.equal(renderer.firstPageMeasure, 48);
+      assert.equal(host.scrollTop, 3 * 596);
+    } finally {
+      renderer?.destroy();
+      globalThis.requestAnimationFrame = raf;
+    }
+  });
+});
+
 test("iPad practice fits four systems, turns by 16 measures and keeps a short final page", async () => {
   await withDOM(800, async (host) => {
     const previous = {

@@ -309,6 +309,7 @@ function renderSystems(container, score, options, derived) {
     pageSize = 0,
     pageCount = 0,
     pageIndex = 0,
+    turningPage = false,
     magnifiedAnchor = null,
     beatNow = 0,
     currentIndex = -1,
@@ -385,17 +386,25 @@ function renderSystems(container, score, options, derived) {
     // A rotation may arrive before the first scroll event of a page turn.
     // Anchor immediately and leave playback at its own position.
     readingPosition = pageAnchor(target);
-    if (Math.abs(container.scrollTop - top) < 0.5) return;
+    const interrupted = turningPage;
+    turningPage = false;
+    if (!interrupted && Math.abs(container.scrollTop - top) < 0.5) return;
     // A native smooth scroll targets a fixed pixel offset. When the keyboard
     // is folding, let its animation carry the page instead of racing it.
-    if (animate && pageHeight() === measuredHeight)
-      container.scrollTo({ top, behavior: scrollBehavior() });
-    else container.scrollTop = top;
+    if (
+      animate &&
+      pageHeight() === measuredHeight &&
+      scrollBehavior() === "smooth"
+    ) {
+      turningPage = true;
+      container.scrollTo({ top, behavior: "smooth" });
+    } else container.scrollTop = top;
   }
   function settlePage() {
     if (destroyed || !pageSize || pinch || pageHeight() !== measuredHeight)
       return;
-    const target = visiblePage();
+    const target = turningPage ? pageIndex : visiblePage();
+    turningPage = false;
     // A native snap interrupted by a panel resize can finish a few pixels
     // off the grid. Correct only after scrolling ends, never during a swipe.
     if (Math.abs(container.scrollTop - target * measuredHeight) > 1)
@@ -2008,7 +2017,7 @@ function renderSystems(container, score, options, derived) {
   }
   function captureAnchor() {
     if (!systems.length || !container.getBoundingClientRect) return null;
-    if (pageSize) return pageAnchor(visiblePage());
+    if (pageSize) return pageAnchor(turningPage ? pageIndex : visiblePage());
     const atStart = container.scrollTop <= 0;
     if (atStart && currentIndex <= 0) return { start: true };
     const { top, bottom, height } = container.getBoundingClientRect();
@@ -2047,6 +2056,13 @@ function renderSystems(container, score, options, derived) {
       (pageSize && measuredHeight !== container.clientHeight)
     )
       return;
+    // Keep the destination through intermediate scroll events. On WebKit
+    // the first event can precede the keyboard's first resize notification.
+    if (pageSize && turningPage) {
+      if (Math.abs(container.scrollTop - pageIndex * measuredHeight) > 1)
+        return;
+      turningPage = false;
+    }
     if (pageSize && pageIndex !== visiblePage()) {
       pageIndex = visiblePage();
       options.onPageChange(pageIndex, pageCount);
@@ -2129,6 +2145,7 @@ function renderSystems(container, score, options, derived) {
     visibilityObserver?.disconnect();
     paintQueue.clear();
     const perLine = tabletLineCount();
+    turningPage = false;
     pageSize = perLine * SYSTEMS_PER_PAGE;
     pageCount = pageSize ? Math.ceil(measureCount / pageSize) : 0;
     pageIndex = Math.max(0, Math.min(pageIndex, pageCount - 1));
@@ -2458,6 +2475,7 @@ function renderSystems(container, score, options, derived) {
   // Holds are timed, never a "finger is down" flag: a touch that ends on an
   // element a new layout has removed sends no touchend this far up.
   const onTouchStart = (event) => {
+    turningPage = false;
     holdFollow(3500);
     if (pinch?.done) endPinch(true);
     if (event.touches.length === 2) {
@@ -2487,6 +2505,7 @@ function renderSystems(container, score, options, derived) {
     else endPinch(event.type !== "touchcancel" || pinch.done);
   };
   const onWheel = () => {
+    turningPage = false;
     magnifiedAnchor = null;
     holdFollow(2500);
   };
@@ -2570,6 +2589,16 @@ function renderSystems(container, score, options, derived) {
       )
         magnifiedAnchor = { measure: index, center: 0.5 };
       currentIndex = index;
+      if (reveal && pageSize && options.autoScroll !== false) {
+        // A mode switch in the same frame reads firstPageMeasure immediately.
+        // Commit an explicit seek before the old renderer can be destroyed.
+        cancelAnimationFrame(scrollFrame);
+        const target = Math.floor(index / pageSize);
+        if (turningPage || target !== pageIndex || target !== visiblePage())
+          showPage(target);
+        else readingPosition = pageAnchor(target);
+        return;
+      }
       if (moved && options.autoScroll !== false) {
         if (scrollable) rememberPosition();
         follow(info);
