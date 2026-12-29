@@ -386,8 +386,20 @@ function renderSystems(container, score, options, derived) {
     // Anchor immediately and leave playback at its own position.
     readingPosition = pageAnchor(target);
     if (Math.abs(container.scrollTop - top) < 0.5) return;
-    if (animate) container.scrollTo({ top, behavior: scrollBehavior() });
+    // A native smooth scroll targets a fixed pixel offset. When the keyboard
+    // is folding, let its animation carry the page instead of racing it.
+    if (animate && pageHeight() === measuredHeight)
+      container.scrollTo({ top, behavior: scrollBehavior() });
     else container.scrollTop = top;
+  }
+  function settlePage() {
+    if (destroyed || !pageSize || pinch || pageHeight() !== measuredHeight)
+      return;
+    const target = visiblePage();
+    // A native snap interrupted by a panel resize can finish a few pixels
+    // off the grid. Correct only after scrolling ends, never during a swipe.
+    if (Math.abs(container.scrollTop - target * measuredHeight) > 1)
+      showPage(target);
   }
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   // A reader who scrolls by hand keeps their place for a moment, instead of
@@ -2483,6 +2495,7 @@ function renderSystems(container, score, options, derived) {
   const listeners = scrollable
     ? [
         ["scroll", rememberPosition, { passive: true }],
+        ["scrollend", settlePage, { passive: true }],
         ["touchstart", onTouchStart, { passive: true }],
         ["touchmove", onTouchMove, { passive: false }],
         ["touchend", onTouchEnd, { passive: true }],

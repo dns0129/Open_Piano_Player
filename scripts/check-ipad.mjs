@@ -233,6 +233,40 @@ export async function seekMiddle(page) {
   await scrubToMiddle(page, 50);
 }
 
+async function checkMovingKeyboard(page, shot, mode) {
+  const keyboard = '.practice-layout-bar [data-layout="keyboard"]';
+  const position = await page.inputValue("#seek");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  try {
+    // Allow the grid to start folding, but turn before it finishes. Checking
+    // after the transition catches a stale smooth-scroll destination.
+    for (const direction of [1, -1]) {
+      await page.tap(keyboard);
+      assert.equal(
+        await page.getAttribute(keyboard, "aria-expanded"),
+        String(direction === 1),
+      );
+      await page.evaluate(
+        () =>
+          new Promise((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          ),
+      );
+      if (direction === 1) await page.tap('[data-page-step="1"]');
+      else await page.keyboard.press("PageUp");
+      await page.waitForTimeout(600);
+      await shot(
+        mode + (direction === 1 ? "-opening-keyboard" : "-closing-keyboard"),
+        true,
+        direction === 1 ? 65 : 49,
+      );
+      assert.equal(await page.inputValue("#seek"), position);
+    }
+  } finally {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+  }
+}
+
 async function checkLoopScrub(page, shot, mode) {
   // The player clamps a seek outside the first four bars to the loop start.
   // Turn away from page one first to exercise the manual-turn override.
@@ -649,6 +683,7 @@ export async function checkIPad(page, engine, sample) {
     await checkLoopScrub(page, shot, "numbered");
     await seekMiddle(page);
     await shot("numbered-middle", true, 49);
+    await checkMovingKeyboard(page, shot, "numbered");
     await windowSize(834, 1194);
     await shot("numbered-middle", true, 49);
     await windowSize(507, 768);
@@ -723,6 +758,7 @@ export async function checkIPad(page, engine, sample) {
     await seekMiddle(page);
     const seek = await page.inputValue("#seek");
     assert.ok(Number(seek) > 0);
+    await checkMovingKeyboard(page, shot, "staff");
     for (const [w, h] of [
       [1194, 834],
       [834, 1194],

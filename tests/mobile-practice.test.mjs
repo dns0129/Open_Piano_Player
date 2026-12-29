@@ -304,7 +304,9 @@ test("iPad practice fits four systems, turns by 16 measures and keeps a short fi
         value: 948,
         writable: true,
       });
-      host.scrollTo = ({ top }) => {
+      let smoothTarget = null;
+      host.scrollTo = ({ top, behavior }) => {
+        if (behavior === "smooth") smoothTarget = top;
         host.scrollTop = top;
         host.dispatchEvent(new window.Event("scroll"));
       };
@@ -336,6 +338,8 @@ test("iPad practice fits four systems, turns by 16 measures and keeps a short fi
       renderer.setBeat(0, { reveal: true });
       renderer.turnPage(1);
       assert.equal(host.scrollTop, 948);
+      assert.equal(smoothTarget, 948, "a stable page can turn smoothly");
+      smoothTarget = null;
       assert.equal(host.querySelector(".is-current").dataset.measure, "0");
       assert.deepEqual(pages.at(-1), [1, 3]);
       Object.assign(window, { innerWidth: 1194, innerHeight: 834 });
@@ -353,6 +357,11 @@ test("iPad practice fits four systems, turns by 16 measures and keeps a short fi
       );
       renderer.turnPage(-1);
       assert.equal(host.scrollTop, 540);
+      assert.equal(
+        smoothTarget,
+        null,
+        "a resizing grid cannot animate to an obsolete pixel offset",
+      );
       await new Promise((resolve) => setTimeout(resolve, 115));
       assert.equal(
         host.scrollTop,
@@ -363,6 +372,14 @@ test("iPad practice fits four systems, turns by 16 measures and keeps a short fi
       renderer.turnPage(1);
       assert.equal(host.scrollTop, 1080, "do not turn past a partial page");
       assert.deepEqual(pages.at(-1), [2, 3]);
+      // The browser can finish a snap a few pixels beyond the new page.
+      host.scrollTop += 9;
+      host.dispatchEvent(new window.Event("scrollend"));
+      assert.equal(
+        host.scrollTop,
+        1080,
+        "a completed snap leaves no partial row",
+      );
       renderer.setBeat(0, { reveal: true });
       assert.equal(host.scrollTop, 0);
       renderer.setBeat(16 * 4, { reveal: true });
