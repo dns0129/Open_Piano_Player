@@ -15,6 +15,10 @@ final class EngravedPageTests: XCTestCase {
         let range = grid.range(page: index, count: notation.bars.count)
         XCTAssertEqual(sheet.bars.map(\.index), Array(range), file: file, line: line)
         XCTAssertEqual(sheet.rows.count, (range.count + grid.columns - 1) / grid.columns, file: file, line: line)
+        let rightEdges = sheet.rows.filter { $0.bars.count == grid.columns }.compactMap { $0.bars.last?.frame.maxX }
+        if let high = rightEdges.max(), let low = rightEdges.min() {
+            XCTAssertLessThanOrEqual(high - low, 12, "Unaligned right edges \(rightEdges)", file: file, line: line)
+        }
         let paper = CGRect(origin: .zero, size: size)
         for (i, row) in sheet.rows.enumerated() {
             let description = "\(style), page \(index + 1), line \(i + 1), \(size)"
@@ -45,6 +49,7 @@ final class EngravedPageTests: XCTestCase {
         XCTAssertEqual(music.bars.count, 105)
         for style in [PracticeStyle.staff, .numbered] {
             for (index, size) in [(0, CGSize(width: 790, height: 967)), (1, CGSize(width: 1124, height: 508)),
+                                  (1, CGSize(width: 1146, height: 670)),
                                   (4, CGSize(width: 476, height: 276)), (6, CGSize(width: 790, height: 930))] {
                 check(music, index, style: style, size: size, grid: tablet)
             }

@@ -38,9 +38,17 @@ final class ScoreReadingTests: XCTestCase {
         let search = element("library.query")
         waitUntil("Expected the tutorial or the library") { skip.exists || search.exists }
         if skip.exists { tap("tour.skip") }
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        capture("reader-00-library")
         tap("library.query")
         search.typeText("Elise")
         XCTAssertTrue(app.staticTexts["搜索结果"].waitForExistence(timeout: 6))
+        tap("library.listen.intermediate-beethoven-woo59")
+        let preview = element("library.preview.play")
+        waitUntil("Expected the preview transport") { preview.exists && preview.label == "暂停试听" }
+        tap("library.preview.play")
+        waitUntil("Expected a paused preview") { preview.label == "继续试听" }
+        capture("reader-00-preview")
         tap("piece.intermediate-beethoven-woo59")
         XCTAssertTrue(element("practice.page").waitForExistence(timeout: 8))
         XCTAssertEqual(app.webViews.count, 0)

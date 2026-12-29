@@ -43,7 +43,7 @@ print(items[0]["udid"])' "$family")
   fi
   mkdir -p "$out/$family"
   bundle="$out/$family/tests-$(date +%s).xcresult"
-  xcrun simctl bootstatus "$device" -b
+  xcrun simctl bootstatus "$device" -b 2>&1 | tee "$out/$family/boot.log"
   xcodebuild "${base[@]}" -destination "id=$device" -resultBundlePath "$bundle" \
     "${test_args[@]}" test-without-building 2>&1 | tee "$out/$family/run.log" || status=1
   if [[ -d "$bundle" ]]; then
@@ -51,6 +51,14 @@ print(items[0]["udid"])' "$family")
   fi
   if [[ "$status" == 0 ]]; then
     grep -q 'ScoreReadingTests testReader.*passed' "$out/$family/run.log" || status=1
+  fi
+  if [[ "$status" != 0 && -n "${RUNNER_TEMP:-}" ]]; then
+    xcrun simctl io "$device" screenshot "$out/$family/last-state.png" || true
+    grep -h 'error:' "$out/$family/run.log" | head -10 | cut -c1-500 || true
+  fi
+  # A disposable GitHub runner only needs one booted simulator at a time.
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    xcrun simctl shutdown "$device" || true
   fi
   return "$status"
 }

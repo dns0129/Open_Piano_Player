@@ -18,7 +18,7 @@ concurrency:
 jobs:
   read:
     runs-on: macos-latest
-    timeout-minutes: 48
+    timeout-minutes: 52
     steps:
       - uses: actions/checkout@v5
         with:
@@ -33,29 +33,41 @@ jobs:
       - name: Build the native app and tests once
         id: build
         run: bash ios/test-reader.sh build
+      - name: Retain the simulator build and compile log
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: Qinban-Simulator
+          path: |
+            ${{ runner.temp }}/reader/Qinban-Simulator.zip
+            ${{ runner.temp }}/reader/build.log
+          compression-level: 0
+          retention-days: 5
       - name: Inspect iPad notation and exercise the native reader
         if: inputs.device != 'iPhone'
         timeout-minutes: 20
         run: bash ios/test-reader.sh iPad
+      - name: Retain iPad measurements and screenshots
+        if: ${{ always() && steps.build.outcome == 'success' && inputs.device != 'iPhone' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-iPad
+          path: |
+            ${{ runner.temp }}/reader/iPad/*.log
+            ${{ runner.temp }}/reader/iPad/*.png
+            ${{ runner.temp }}/reader/iPad/screens/
+          retention-days: 5
       - name: Check iPhone rotation with the same build
         if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.device != 'iPad' }}
-        timeout-minutes: 15
+        timeout-minutes: 22
         run: bash ios/test-reader.sh iPhone
-      - name: Retain measurements and screenshots
-        if: always()
+      - name: Retain iPhone measurements and screenshots
+        if: ${{ always() && steps.build.outcome == 'success' && inputs.device != 'iPad' }}
         uses: actions/upload-artifact@v6
         with:
-          name: native-scores
+          name: native-iPhone
           path: |
-            ${{ runner.temp }}/reader/build.log
-            ${{ runner.temp }}/reader/*/run.log
-            ${{ runner.temp }}/reader/*/screens/
-          retention-days: 5
-      - name: Retain the simulator build
-        if: success()
-        uses: actions/upload-artifact@v6
-        with:
-          name: Qinban-Simulator
-          path: ${{ runner.temp }}/reader/Qinban-Simulator.zip
-          compression-level: 0
+            ${{ runner.temp }}/reader/iPhone/*.log
+            ${{ runner.temp }}/reader/iPhone/*.png
+            ${{ runner.temp }}/reader/iPhone/screens/
           retention-days: 5

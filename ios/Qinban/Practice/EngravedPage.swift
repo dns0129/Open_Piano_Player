@@ -119,10 +119,12 @@ private struct ScoreSystem {
         let width = count <= columns ? frame.width : min(frame.width, max(nominal, minimum * maxUnit))
         var unit = max(0.01, min(maxUnit, width / minimum))
         var system = ScoreSystem(spacing, style, count, hands, margin, width / unit, face)
-        let fit = min(unit, room / system.bounds.height, width / system.bounds.width)
-        // Reflow horizontal spacing if ledger lines or stacked octave dots
-        // required a smaller staff size. Never clip or drop the fourth row.
-        if fit < unit * 0.999 {
+        // Re-spacing a beamed passage changes its slope and sometimes its
+        // height. Refit until the right edge stabilises. Merely scaling that
+        // second pass can leave a short line after rotating a tablet.
+        for _ in 0..<5 {
+            let fit = min(unit, room / system.bounds.height, width / system.bounds.width)
+            if (unit - fit) * system.bounds.width <= 0.25 { break }
             unit = fit
             system = ScoreSystem(spacing, style, count, hands, margin, width / unit, face)
         }
