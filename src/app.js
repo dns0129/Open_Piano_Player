@@ -13,6 +13,7 @@ import { readDigitalScore } from "./accounts/digital-import.js";
 import { createTaskVault } from "./task-vault.js";
 import { createFullScoreClient } from "./full-score-client.js";
 import { starterScore } from "../lib/starter-score.mjs";
+import { isPublicScoreId } from "../lib/discovery-catalog.mjs";
 import { assetURL } from "../lib/asset-url.mjs";
 import {
   loadPublicScore,
@@ -28,6 +29,7 @@ import { transposeScore } from "../lib/score.mjs";
 import { parseTempoInput } from "../lib/tempo.mjs";
 import {
   createPracticeRenderer,
+  fontsReady,
   NOTATION_ZOOM_STEPS,
   clampNotationZoom,
 } from "./notation.js";
@@ -447,17 +449,21 @@ function setScore(
 let disposePracticeLayout;
 let leavingPage = false;
 let warmUpTimer, warmUpFrame;
+let warmUpGeneration = 0;
 function cancelWarmUp() {
+  warmUpGeneration++;
   clearTimeout(warmUpTimer);
   if (warmUpFrame != null) cancelAnimationFrame(warmUpFrame);
   warmUpTimer = warmUpFrame = undefined;
 }
-function scheduleWarmUp() {
+async function scheduleWarmUp() {
   cancelWarmUp();
+  const generation = warmUpGeneration;
   const session = modalEpoch();
   // A failed or still-opening link has no playable score. Avoid creating an
   // audio context or competing with the initial sheet download on such pages.
   const canLoad = () =>
+    generation === warmUpGeneration &&
     state.view === "practice" &&
     !state.opening &&
     !leavingPage &&
@@ -467,6 +473,16 @@ function scheduleWarmUp() {
     !$(".modal, dialog[open]") &&
     player.instrumentState.status === "idle";
   if (!canLoad()) return;
+  // Let the visible staff finish engraving before the piano bank can take
+  // bandwidth from its font. An explicit Play tap still takes precedence.
+  if (state.mode === "staff") {
+    try {
+      await fontsReady;
+    } catch {
+      return;
+    }
+    if (!canLoad()) return;
+  }
   // Opening an export or navigating back can outlive a delayed WebKit timer.
   // Wait for the next visible frame, then check the original view once more.
   warmUpTimer = setTimeout(() => {
@@ -822,6 +838,7 @@ function bindNotationModes() {
       button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
     state.renderer?.destroy();
     drawNotation();
+    scheduleWarmUp();
   }
   picker.onchange = () => change(picker.value);
   for (const button of buttons)
@@ -1637,6 +1654,10 @@ async function openRequested() {
         privateEntry: entryId,
       });
     } else {
+      // A direct staff link can fetch notation and score in parallel. A
+      // rendering failure is handled on the sheet, never by the score loader.
+      if (route.get("mode") === "staff" && isPublicScoreId(publicId))
+        void fontsReady.then(undefined, () => {});
       const score = await loadPublicScore(publicId);
       if (version !== navigationEpoch) return;
       setScore(score, [], null, {

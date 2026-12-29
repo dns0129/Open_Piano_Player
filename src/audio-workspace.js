@@ -1,5 +1,5 @@
 import { $, $$, esc, icon, read, refreshIcons } from "./ui.js";
-import { createPracticeRenderer, fontsReady } from "./notation.js";
+import { createPracticeRenderer } from "./notation.js";
 import { createAudioListening } from "./audio-listening.js";
 import { bindProofTools, proofTools } from "./audio-proof.js";
 import { createAudioSourceCheck } from "./audio-source-check.js";
@@ -542,14 +542,12 @@ export function createAudioWorkspace({
       if (a.controller === controller) a.controller = null;
     }
   }
-  async function showScore() {
+  function showScore() {
     const node = $("[data-score-result]");
     if (!node) return;
     const mode = a.notation;
     const renderScore = createPracticeRenderer(a.result.score);
     try {
-      if (mode === "staff") await fontsReady;
-      if (!node.isConnected || a.notation !== mode) return;
       renderer?.destroy();
       renderer = renderScore(node, {
         mode,

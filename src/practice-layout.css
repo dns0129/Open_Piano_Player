@@ -1399,7 +1399,9 @@
   }
 }
 @media screen {
-  .notation-area .notation-root[aria-busy] .notation-system:empty::after {
+  :is(.notation-area, .transcribe-sheet)
+    .notation-root[aria-busy]
+    .notation-system:empty::after {
     content: "";
     position: absolute;
     inset: 18% 16px;
@@ -1416,6 +1418,31 @@
           transparent 1px 10px
         )
         0 100% / 100% 41px no-repeat;
+  }
+  .notation-root .staff-pending {
+    height: 20px;
+    margin-bottom: -20px;
+    position: relative;
+    z-index: 1;
+    color: var(--text-2);
+    text-align: center;
+    font: 14px/20px system-ui;
+    pointer-events: none;
+  }
+  .notation-root .staff-retry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 24px 12px;
+    color: var(--text);
+    font: 15px/1.55 system-ui;
+  }
+  .staff-retry .button {
+    min-height: 44px;
+    font-size: 14px;
+    color: var(--accent);
   }
 }
 .score-opening {

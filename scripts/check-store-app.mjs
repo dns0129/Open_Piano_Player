@@ -24,6 +24,8 @@ const codes = new Map(),
 let runtime, browser, origin;
 const sample = PUBLIC_SCORE_IDS[0];
 const link = "/practice.html?score=" + sample + "&mode=numbered";
+const staffResource =
+  /\/(?:Bravura|Academico(?:Bold)?|notation-staff|vexflow-core)-[^/]+\.(?:woff2|js)$/;
 const visible = async (page, selector) =>
   page.locator(selector).first().waitFor();
 async function tab(name) {
@@ -75,6 +77,9 @@ async function tab(name) {
 }
 
 async function recovery(page) {
+  const downloads = [];
+  const record = (req) => downloads.push(new URL(req.url()).pathname);
+  page.on("request", record);
   // Block the application bundle. The recovery link is pure HTML.
   await page.route(/\/assets\/practice-[^/]+\.js$/, (route) => route.abort(), {
     times: 1,
@@ -86,6 +91,47 @@ async function recovery(page) {
     ".notation-root[data-mode=numbered] .notation-system svg",
   );
   assert.equal(new URL(page.url()).searchParams.get("score"), sample);
+  assert.deepEqual(
+    downloads.filter((path) => staffResource.test(path)),
+    [],
+  );
+  // Hold a font past the piano warm-up timer. Reading the score must be
+  // prioritized over speculative audio, including when a font load fails.
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const font = /\/Bravura-[^/]+\.woff2$/;
+  await page.route(
+    font,
+    async (route) => {
+      await gate;
+      await route.fulfill({ status: 503 });
+    },
+    { times: 1 },
+  );
+  await Promise.all([
+    page.waitForRequest(font),
+    page.selectOption(".notation-switch select", "staff"),
+  ]);
+  try {
+    await page.waitForTimeout(950);
+    await visible(page, ".staff-pending[role=status]");
+    assert.equal(
+      downloads.some((path) => path.startsWith("/audio/piano/")),
+      false,
+    );
+  } finally {
+    release();
+  }
+  await visible(page, ".staff-retry button");
+  await page.click(".staff-retry button");
+  await visible(page, ".notation-root[data-mode=staff] .notation-system svg");
+  assert.equal(await page.locator(".staff-pending,.staff-retry").count(), 0);
+  assert.equal(downloads.filter((path) => font.test(path)).length, 2);
+  await page.selectOption(".notation-switch select", "numbered");
+  page.off("request", record);
+  console.log("PASS  简谱不下载五线谱资源，五线谱优先于音色并可原页重试");
   await page.route(
     "**/cloud-library/scores/" + sample + ".json",
     (route) => route.fulfill({ status: 503 }),
@@ -335,6 +381,7 @@ async function checkPDFHandoff(page) {
 }
 
 async function transcribe(page) {
+  const sheetRequests = [];
   const sent = [],
     models = [];
   page.on("request", (r) => {
@@ -342,6 +389,7 @@ async function transcribe(page) {
     if (r.method() !== "GET")
       sent.push({ pathname, bytes: r.postDataBuffer()?.length });
     if (pathname.startsWith("/models/")) models.push(pathname);
+    if (staffResource.test(pathname)) sheetRequests.push(pathname);
   });
   await page.goto("/practice.html?view=audio");
   await page.setInputFiles("#audio-input", {
@@ -413,8 +461,18 @@ async function transcribe(page) {
   await page.click("[data-proof-original]");
   await visible(page, "[data-proof-original][aria-pressed=true]");
   await page.click("[data-proof-toggle]");
+  assert.deepEqual(sheetRequests, []);
+  const requestsBeforeStaff = models.length;
+  await page.route(
+    /\/Bravura-[^/]+\.woff2$/,
+    (route) => route.fulfill({ status: 503 }),
+    { times: 1 },
+  );
   await page.click("[data-audio-notation=staff]");
+  await page.click(".transcribe-sheet .staff-retry button");
   await visible(page, ".transcribe-sheet .notation-root[data-mode=staff] svg");
+  assert.equal(models.length, requestsBeforeStaff);
+  assert.equal(await page.textContent("[data-audio-title]"), revised);
   await page.click('.notation-hit[data-beat="0"]');
   await page.click("[data-listen=score]");
   await visible(page, '.notation-hit.is-active[data-beat="1"]');

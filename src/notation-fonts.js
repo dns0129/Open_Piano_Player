@@ -3,11 +3,6 @@
 // about 290 KB (gzip) of font data stays out of the startup JavaScript. Printing
 // inlines the same files as data URLs (musicFontDataURL below).
 // Regenerate src/fonts/ with scripts/extract-music-fonts.mjs after upgrading vexflow.
-import { Font, VexFlow } from "vexflow/core";
-
-// Glyph metrics follow the configured family; the faces themselves load below.
-VexFlow.setFonts("Bravura", "Academico");
-
 // Literal new URL(...) calls let Vite emit hashed files; kept in a function so
 // bundles without import.meta (tests) never evaluate them.
 const fontURL = (name) =>
@@ -18,22 +13,42 @@ const fontURL = (name) =>
       new URL("./fonts/AcademicoBold.woff2", import.meta.url).href,
   })[name]();
 
-export const musicFontsReady =
-  typeof FontFace !== "undefined" &&
-  typeof document !== "undefined" &&
-  document.fonts
-    ? Promise.allSettled([
-        Font.load("Bravura", fontURL("Bravura"), { display: "block" }),
-        Font.load("Academico", fontURL("Academico"), { display: "swap" }),
-        Font.load("Academico", fontURL("AcademicoBold"), {
-          display: "swap",
-          weight: "bold",
+// Start the font requests alongside the engraving engine, so selecting
+// staff notation does not add a second network round trip. Keep successful
+// faces when a failed load is retried after reconnecting.
+const faces = new Map();
+function loadFace(name, family, options) {
+  if (!faces.has(name)) {
+    const face = new FontFace(family, 'url("' + fontURL(name) + '")', options);
+    faces.set(
+      name,
+      face
+        .load()
+        .then((loaded) => {
+          document.fonts.add(loaded);
+        })
+        .catch((error) => {
+          faces.delete(name);
+          throw error;
         }),
-      ]).then(([music]) => {
-        if (music.status === "rejected") throw music.reason;
-        VexFlow.setFonts("Bravura", "Academico");
-      })
-    : Promise.resolve();
+    );
+  }
+  return faces.get(name);
+}
+export async function loadMusicFonts() {
+  if (
+    typeof FontFace === "undefined" ||
+    typeof document === "undefined" ||
+    !document.fonts
+  )
+    return;
+  const [music] = await Promise.allSettled([
+    loadFace("Bravura", "Bravura", { display: "block" }),
+    loadFace("Academico", "Academico", { display: "swap" }),
+    loadFace("AcademicoBold", "Academico", { display: "swap", weight: "bold" }),
+  ]);
+  if (music.status === "rejected") throw music.reason;
+}
 
 const dataURLs = new Map();
 /**

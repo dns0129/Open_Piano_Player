@@ -3,30 +3,8 @@ import {
   createDisplayRepresentation,
   createPerformanceTimeline,
 } from "../lib/score-representations.ts";
-import {
-  Renderer,
-  Stave,
-  StaveNote,
-  StaveConnector,
-  Voice,
-  Formatter,
-  Accidental,
-  Dot,
-  StaveTie,
-  Beam,
-  Tuplet,
-  Annotation,
-  Fraction,
-  Barline,
-  Articulation,
-  Ornament,
-  Modifier,
-  GraceNote,
-  GraceNoteGroup,
-  FretHandFinger,
-} from "vexflow/core";
 import { suggestPianoFingering } from "../lib/piano-fingering.mjs";
-import { musicFontsReady } from "./notation-fonts.js";
+import { loadMusicFonts } from "./notation-fonts.js";
 import {
   beatsPerMeasure,
   KEY_NAMES,
@@ -59,13 +37,26 @@ const ZOOM_MIN = 0.6,
 const MIN_FIT = 0.8;
 export const clampNotationZoom = (value) =>
   Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Number(value) || 1));
-let fontsLoaded = false;
-// Await the music font faces before measuring glyphs.
-export const fontsReady = musicFontsReady.then(() => {
-  fontsLoaded = true;
-});
-// A numbered-only visit may never await the staff font.
-fontsReady.catch(() => {});
+// Keep the awaitable interface used by renderers, tests and print. A visit
+// to numbered notation, the roll or a guitar tab never starts this work.
+let staff, pendingStaff;
+export const fontsReady = {
+  then(resolve, reject) {
+    pendingStaff ??= Promise.all([
+      import("./notation-staff.js"),
+      loadMusicFonts(),
+    ])
+      .then(([engine]) => {
+        engine.configureStaffFonts();
+        staff = engine;
+      })
+      .catch((error) => {
+        pendingStaff = undefined;
+        throw error;
+      });
+    return pendingStaff.then(resolve, reject);
+  },
+};
 const symbol = (accidental) =>
   ({ "-2": "𝄫", "-1": "♭", 0: "", 1: "♯", 2: "𝄪" })[accidental] || "";
 import {
@@ -111,30 +102,6 @@ function svgElement(name, attrs = {}, content) {
     node.setAttribute(key, String(value));
   if (content !== undefined) node.textContent = content;
   return node;
-}
-// Use VexFlow's modifier layout so digits reserve space next to chord heads.
-class PianoFingerMark extends FretHandFinger {
-  constructor(noteId, entry) {
-    super(String(entry.finger));
-    this.noteId = noteId;
-    this.entry = entry;
-    this.setPosition(Modifier.Position.RIGHT);
-    this.setFont("Arial", 10);
-  }
-  draw() {
-    const context = this.checkContext();
-    const group = context.openGroup("piano-fingering");
-    group.classList.add("notation-fingering");
-    group.setAttribute("data-note-id", this.noteId);
-    group.setAttribute("data-finger", this.entry.finger);
-    group.setAttribute("data-source", this.entry.source);
-    group.setAttribute("aria-hidden", "true");
-    try {
-      super.draw();
-    } finally {
-      context.closeGroup();
-    }
-  }
 }
 const css = `
 .notation-root{width:100%;min-width:0;color:#273235;--score-accent:#2b796b;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
@@ -663,6 +630,22 @@ function renderSystems(container, score, options, derived) {
     }
   }
   function makeVoice(info, hand, stave) {
+    const {
+      StaveNote,
+      Dot,
+      Annotation,
+      PianoFingerMark,
+      GraceNote,
+      Accidental,
+      GraceNoteGroup,
+      Articulation,
+      Modifier,
+      Ornament,
+      Tuplet,
+      Voice,
+      Beam,
+      Fraction,
+    } = staff;
     const clef = hand === "right" ? "treble" : "bass",
       keySignature = scoreKeySignature(score, info.index);
     const objects = segments(info.index, hand).map((segment) => {
@@ -818,6 +801,7 @@ function renderSystems(container, score, options, derived) {
     return { voice, objects, beams, tuplets, stave };
   }
   function drawStaffTies(objects, context, system) {
+    const { StaveTie } = staff;
     for (let i = 1; i < objects.length; i++) {
       const a = objects[i - 1],
         b = objects[i],
@@ -876,6 +860,7 @@ function renderSystems(container, score, options, derived) {
     }
   }
   function drawStaff(system) {
+    const { Renderer, Stave, Barline, Formatter, StaveConnector } = staff;
     const { topY, bottomY, height } = system.dimensions;
     const renderer = new Renderer(system.host, Renderer.Backends.SVG);
     renderer.resize(system.width, height);
@@ -1837,7 +1822,7 @@ function renderSystems(container, score, options, derived) {
   }
   function paint(system) {
     if (!system || system.drawn || destroyed) return;
-    if (mode === "staff" && !fontsLoaded) {
+    if (mode === "staff" && !staff) {
       system.pending = true;
       return;
     }
@@ -1985,10 +1970,16 @@ function renderSystems(container, score, options, derived) {
     });
   }
   rebuild();
-  if (mode === "staff" && !fontsLoaded) {
+  function waitForStaff() {
+    const status = document.createElement("div");
+    status.className = "staff-pending";
+    status.setAttribute("role", "status");
+    status.textContent = "正在加载五线谱…";
+    systemsHost.before(status);
     root.setAttribute("aria-busy", "true");
     fontsReady
       .then(() => {
+        status.remove();
         root.removeAttribute("aria-busy");
         if (!destroyed)
           for (const system of systems)
@@ -2002,16 +1993,33 @@ function renderSystems(container, score, options, derived) {
               else paint(system);
             }
       })
-      .catch((error) => {
+      .catch(() => {
         if (destroyed) return;
-        const message = document.createElement("p");
-        message.className = "notation-error";
+        status.remove();
         root.removeAttribute("aria-busy");
-        message.textContent = "五线谱字体加载失败，请刷新重试或切换简谱。";
-        systemsHost.replaceChildren(message);
-        console.error("Music fonts could not load:", error);
+        // Leave the pending systems intact so a retry retains the recording,
+        // corrections and current playhead. A resize must not clear the error.
+        const message = document.createElement("div");
+        message.className = "notation-error staff-retry";
+        message.setAttribute("role", "alert");
+        message.textContent = "五线谱加载失败，请检查网络或切换简谱。";
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "button secondary";
+        retry.textContent = "重试";
+        retry.onclick = () => {
+          if (destroyed) return;
+          message.remove();
+          systemsHost.style.removeProperty("display");
+          waitForStaff();
+          container.focus({ preventScroll: true });
+        };
+        message.append(retry);
+        systemsHost.style.display = "none";
+        root.append(message);
       });
   }
+  if (mode === "staff" && !staff) waitForStaff();
   const resizeObserver =
     typeof ResizeObserver !== "undefined"
       ? new ResizeObserver(() => {
